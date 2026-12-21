@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mfumo wa Usimamizi wa Shule</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+  <nav class="top-bar">
+    <div class="top-left">
+      <div class="menu-wrapper" id="menuWrapper">
+        <button class="dots-btn" onclick="toggleDropdown()" aria-label="Menyu">⋮</button>
+        <div class="dropdown-menu" id="dropdownMenu">
+          <button class="menu-item" onclick="toggleLangSubmenu()"><span id="txtMenuLang">1. Chagua Lugha</span><span id="langArrow">▾</span></button>
+          <div class="lang-submenu" id="langSubmenu">
+            <button class="lang-option selected" data-lang="sw" onclick="setLanguage('sw')"><span>Kiswahili</span><span>✓</span></button>
+            <button class="lang-option" data-lang="fr" onclick="setLanguage('fr')"><span>Français</span><span></span></button>
+            <button class="lang-option" data-lang="ar" onclick="setLanguage('ar')"><span>العربية</span><span></span></button>
+            <button class="lang-option" data-lang="en" onclick="setLanguage('en')"><span>English</span><span></span></button>
+          </div>
+          <div class="menu-divider"></div>
+          <button class="menu-item" onclick="openInfo('about')"><span id="txtMenuAbout">2. Kuhusiana Nasi</span></button>
+          <button class="menu-item" onclick="openInfo('contact')"><span id="txtMenuContact">3. Mawasiliano</span></button>
+          <button class="menu-item" onclick="openInfo('privacy')"><span id="txtMenuPrivacy">4. Privacy Policy</span></button>
+        </div>
+      </div>
+      <button class="top-logout-btn" id="topLogoutBtn" onclick="exitPortal()">&larr; Toka</button>
+    </div>
+    <div class="top-right">
+      <span class="top-role-pill" id="portalRolePill">Portal</span>
+      <span class="lang-pill" id="activeLangBadge">SW</span>
+    </div>
+  </nav>
+
+  <main class="main-wrapper landing-view" id="landingView">
+    <div class="container">
+      <header class="school-header" id="schoolHeader">
+        <div class="logo-circle"><img id="frontLogoImg" alt="Nembo" /><span id="frontLogoIcon">🎓</span></div>
+        <h1 id="txtSchoolName">Shule ya Sekondari Mfano</h1>
+        <p id="txtSchoolSub">Mfumo wa Kidijitali wa Usimamizi wa Shule</p>
+      </header>
+      <section class="portal-card" id="portalCard">
+        <div class="initial-gate" id="initialGate">
+          <div class="gate-icon">🏫</div>
+          <h2 class="portal-title" id="txtWelcomeTitle">Karibu Kwenye Mfumo wa Shule</h2>
+          <p class="portal-subtitle" id="txtWelcomeSub">Pata taarifa za shule kwa urahisi.</p>
+          <button class="primary-enter-btn" onclick="showRoles()"><span id="txtEnterBtn">Ingia Kwenye Mfumo</span> &rsaquo;</button>
+        </div>
+        <div class="role-selector" id="roleSelector">
+          <div class="selector-header">
+            <div>
+              <h2 class="portal-title" style="text-align:start;margin-bottom:2px;" id="txtPortalTitle">Chagua Nafasi Yako</h2>
+              <p class="portal-subtitle" style="text-align:start;margin-bottom:0;" id="txtPortalSub">Bonyeza chaguo lako kuingia</p>
+            </div>
+            <button class="back-gate-btn" onclick="hideRoles()"><span id="txtBackBtn">&larr; Rudi</span></button>
+          </div>
+          <div class="role-list">
+            <button class="role-btn" onclick="openRole('mkuu')">
+              <div class="role-icon" style="background:var(--p);">🛡️</div>
+              <div class="role-info"><h3 id="txtRole1Title">1. Mkuu wa Shule</h3></div>
+              <span>&rsaquo;</span>
+            </button>
+            <button class="role-btn" onclick="openRole('staff')">
+              <div class="role-icon" style="background:var(--a);">👩‍🏫</div>
+              <div class="role-info"><h3 id="txtRole2Title">2. Staff Members</h3></div>
+              <span>&rsaquo;</span>
+            </button>
+            <button class="role-btn" onclick="openRole('mzazi')">
+              <div class="role-icon" style="background:var(--g);">👪</div>
+              <div class="role-info"><h3 id="txtRole3Title">3. Mzazi</h3></div>
+              <span>&rsaquo;</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <section class="portal-view" id="portalView">
+    <div class="portal-container" id="portalContainer">
+      <div class="portal-hero-card" id="portalHeroCard">
+        <div class="avatar-center-wrap" id="avatarCenterWrap" onclick="triggerPhotoUpload()">
+          <div class="avatar-circle" id="avatarCircle">
+            <img id="portalAvatarImg" alt="Profile" />
+            <span id="portalDefaultAvatar" style="font-size:2.6rem;">👤</span>
+          </div>
+          <div class="avatar-camera-badge">📷</div>
+        </div>
+        <input type="file" id="photoFileInput" accept="image/*" hidden onchange="handlePhotoUpload(event)" />
+        <p class="avatar-hint" id="avatarHint">Bonyeza duara kuweka picha ya sura yako</p>
+        <h1 class="welcome-word">Welcome</h1>
+        <p class="portal-name-sub" id="portalSubTitleText">Head of the School Portal</p>
+        <p class="portal-user-note" id="portalUserInfo"></p>
+      </div>
+      <div id="portalDynamicContent"></div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="footer-links">
+      <button onclick="openInfo('about')" id="footAbout">Kuhusiana Nasi</button><span>•</span>
+      <button onclick="openInfo('contact')" id="footContact">Mawasiliano</button><span>•</span>
+      <button onclick="openInfo('privacy')" id="footPrivacy">Privacy Policy</button>
+    </div>
+    <p class="footer-copy" id="txtFooterCopy">&copy; 2026 Shule ya Sekondari Mfano | All Rights Reserved.</p>
+    <p class="footer-tech" id="txtFooterTech">Mfumo wa Usimamizi wa Shule • Cloud v2.2</p>
+  </footer>
+
+  <div class="modal-overlay" id="loginModal">
+    <div class="modal-box" id="loginModalBox">
+      <div class="modal-top"><span class="role-badge" id="roleBadge">Mkuu wa Shule</span><button class="close-btn" onclick="closeLogin()">&times;</button></div>
+      <div class="login-avatar-preview">
+        <div class="login-circle" id="loginCirclePreview"><img id="loginAvatarImg" alt="Avatar" /><span id="loginDefaultAvatar" style="font-size:2rem;">👤</span></div>
+        <div class="login-welcome">Welcome</div>
+        <div class="login-portal-title" id="loginPortalSubtitle">Head of the School Portal</div>
+      </div>
+      <div class="login-error" id="loginError"></div>
+      <form id="loginForm" onsubmit="handleLogin(event)">
+        <div class="form-group"><label for="userId" id="idLabel">Namba ya Kazi / Barua Pepe</label><input type="text" id="userId" required /></div>
+        <div class="form-group">
+          <label for="userPass" id="passLabel">Nenosiri (Password)</label>
+          <div class="input-wrap"><input type="password" id="userPass" required /><button type="button" class="toggle-pass" id="togglePassBtn" onclick="togglePassword()">Onyesha</button></div>
+        </div>
+        <button type="submit" class="submit-btn" id="submitBtn">Ingia Sasa</button>
+      </form>
+      <div class="demo-hint" id="loginDemoHint"></div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="infoModal">
+    <div class="modal-box" id="infoModalBox">
+      <div class="modal-top"><span class="role-badge" id="infoBadge" style="background:var(--a);">Taarifa</span><button class="close-btn" onclick="closeInfo()">&times;</button></div>
+      <h2 id="infoTitle" style="margin-bottom:10px;color:var(--p);font-size:1.1rem;"></h2>
+      <div id="infoBody"></div>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+  <script src="staff.js"></script>
+  <script src="updates.js"></script>
+  <script src="phase_a.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="phase_b.js"></script>
+<script src="auth_reset.js"></script>
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");</script>
+</body>
+</html>

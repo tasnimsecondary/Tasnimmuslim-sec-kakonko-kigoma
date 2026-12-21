@@ -1,0 +1,11 @@
+{
+  "name": "Mfumo wa Usimamizi wa Shule",
+  "short_name": "Shule Portal",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f2942",
+  "theme_color": "#0f2942",
+  "icons": [
+    { "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
