@@ -415,3 +415,187 @@ renderStaffSubPage = async function (toast) {
 };
 
 syncTodProDb();
+/* === A4 PDF YA KITAALAMU (BILA KUBEBANA) + DOWNLOAD YA UHAKIKA KWENYE SIMU === */
+function saveJsPdfMobile(doc, filename) {
+  const blob = doc.output("blob");
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+
+  $("infoBadge").textContent = "PDF Tayari";
+  $("infoTitle").textContent = filename;
+  $("infoBody").innerHTML = `
+    <div class="toast-msg">✅ Faili la PDF limetengenezwa!</div>
+    <a href="${url}" download="${esc(filename)}" class="btn-action" style="display:block;text-align:center;text-decoration:none;background:var(--a);margin-bottom:8px;">⬇️ Pakua PDF (${esc(filename)})</a>
+    <a href="${url}" target="_blank" class="btn-action" style="display:block;text-align:center;text-decoration:none;background:var(--p);">👁️ Fungua PDF Kwenye Simu</a>`;
+  $("infoModal").classList.add("active");
+}
+
+execRealPdfDownload = function () {
+  const c = window._pdfCache; if (!c) return;
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Hakikisha index.html ina https://...jspdf.umd.min.js na una intaneti!"); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  let y = 16;
+  doc.setFontSize(14); doc.setFont(undefined, "bold"); doc.text(String(schoolSettings.name).toUpperCase(), 105, y, { align: "center" }); y += 7;
+  doc.setFontSize(11); doc.text(c.title, 105, y, { align: "center" }); y += 4;
+  doc.line(12, y, 198, y); y += 8;
+  doc.setFontSize(9.5); doc.setFont(undefined, "normal");
+  c.lines.forEach(ln => {
+    if (y > 278) { doc.addPage(); y = 16; }
+    const w = doc.splitTextToSize(String(ln), 184);
+    doc.text(w, 12, y); y += w.length * 5 + 1.5;
+  });
+  saveJsPdfMobile(doc, c.filename);
+};
+
+exportTodProDoc = function (id, fmt) {
+  const r = todProList.find(x => x.id === id); if (!r) return;
+  if (fmt === "word") {
+    const html = `<p style="text-align:right;"><b>DATE:</b> ${esc(r.date)}</p><h3 style="text-align:center;">${esc(r.school)} — T.O.D DAILY REPORT</h3><p><b>TEACHER'S NAME:</b> ${esc(r.teacher)} (${r.editCount > 0 ? 'Edited ' + r.editCount : 'Original'})<br><b>MORNING ACTIVITIES:</b> ${esc(r.morning)}</p>${buildTodTableHtml(r, false)}<p><b>SCHOOL EVENT:</b> ${esc(r.events?.event)}<br><b>SCHOOL SECURITY:</b> ${esc(r.events?.sec)}<br><b>SCHOOL VISITORS:</b> ${esc(r.events?.vis)}<br><b>FOOD:</b> ${esc(r.events?.food)}<br><b>NIGHT PREPARATION:</b> ${esc(r.events?.night)}<br><b>ENGLISH CAMPING:</b> ${esc(r.events?.eng)}<br><b>ADD++:</b> ${esc(r.events?.add)}</p><p><b>T.O.D'S COMMENTS:</b> ${esc(r.todComments)}</p><p><b>HEAD/SECOND MASTER'S COMMENTS:</b> ${esc(r.headComments || '-')}</p><p style="border:1px dashed #000;padding:8px;text-align:center;"><b>OFFICE STAMP:</b> ${r.stamped ? esc(r.stampedBy) : 'PENDING'}</p>`;
+    downloadWordDoc(`TOD_Report_${r.date}.doc`, html); return;
+  }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome (https://) kupakua PDF!"); return; }
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const L = 12, W = 186; let y = 14;
+  const chkY = need => { if (y + need > 280) { doc.addPage(); y = 15; } };
+
+  const drawBox = (lbl, val) => {
+    const lines = doc.splitTextToSize(String(val || "-"), W - 6);
+    const bh = Math.max(11, 6.5 + lines.length * 4.5);
+    chkY(bh + 2);
+    doc.setDrawColor(180); doc.rect(L, y, W, bh);
+    doc.setFont(undefined, "bold"); doc.setFontSize(8.5); doc.text(lbl, L + 3, y + 4.5);
+    doc.setFont(undefined, "normal"); doc.setFontSize(9); doc.text(lines, L + 3, y + 9);
+    y += bh + 2.5;
+  };
+
+  const drawTbl = (title, cW, groups, rowsData, totArr) => {
+    chkY(32);
+    doc.setFontSize(9); doc.setFont(undefined, "bold"); doc.text(title, L, y); y += 3;
+    const gW = (W - cW) / groups.length, sW = gW / 3;
+    doc.setFontSize(8); doc.setFillColor(226, 232, 240); doc.rect(L, y, W, 12, "F");
+    doc.setDrawColor(60); doc.rect(L, y, cW, 12); doc.text("CLASS", L + cW / 2, y + 7.5, { align: "center" });
+    groups.forEach((gp, gi) => {
+      const gx = L + cW + gi * gW;
+      doc.rect(gx, y, gW, 6); doc.text(gp, gx + gW / 2, y + 4.2, { align: "center" });
+      ["G", "B", "T"].forEach((lb, si) => { const sx = gx + si * sW; doc.rect(sx, y + 6, sW, 6); doc.text(lb, sx + sW / 2, y + 10.2, { align: "center" }); });
+    });
+    y += 12;
+    const putR = (lbl, vals, bld) => {
+      doc.setFont(undefined, bld ? "bold" : "normal");
+      if (bld) { doc.setFillColor(241, 245, 249); doc.rect(L, y, W, 6.5, "F"); }
+      doc.rect(L, y, cW, 6.5); doc.text(lbl, L + 2.5, y + 4.5);
+      vals.forEach((v, vi) => { const sx = L + cW + vi * sW; doc.rect(sx, y, sW, 6.5); doc.text(String(v), sx + sW / 2, y + 4.5, { align: "center" }); });
+      y += 6.5;
+    };
+    rowsData.forEach(rw => putR(rw.lbl, rw.vals, false));
+    putR("TOTAL", totArr, true); y += 6;
+  };
+
+  /* Header */
+  doc.setFontSize(9.5); doc.setFont(undefined, "bold"); doc.text(`DATE: ${r.date || "-"}`, L + W, y, { align: "right" }); y += 6;
+  doc.setFontSize(15); doc.text(String(r.school || schoolSettings.name).toUpperCase(), 105, y, { align: "center" }); y += 6;
+  doc.setFontSize(11); doc.text("TEACHER ON DUTY (T.O.D) DAILY REPORT", 105, y, { align: "center" }); y += 3;
+  doc.setLineWidth(0.5); doc.line(L, y, L + W, y); y += 5;
+
+  const edLbl = r.editCount > 0 ? `Edited ${r.editCount}` : "Original";
+  drawBox("TEACHER'S NAME & STATUS:", `${r.teacher}  (${edLbl})`);
+  drawBox("MORNING ACTIVITIES:", r.morning);
+
+  const forms = ["Form I", "Form II", "Form III", "Form IV"], fLbl = ["FORM 1", "FORM 2", "FORM 3", "FORM 4"], reg = r.reg || getRegCounts();
+  let tR = [0, 0, 0], tP = [0, 0, 0], tA = [0, 0, 0], tPm = [0, 0, 0], tS = [0, 0, 0];
+  const r1 = [], r2 = [];
+  forms.forEach((fm, i) => {
+    const rg = reg[fm] || { g: 0, b: 0, t: 0 }, pr = r.stats?.[fm]?.pres || { g: 0, b: 0 }, ab = r.stats?.[fm]?.abs || { g: 0, b: 0 }, pm = r.stats?.[fm]?.perm || { g: 0, b: 0 }, sk = r.stats?.[fm]?.sick || { g: 0, b: 0 };
+    const pv = [Number(pr.g || 0), Number(pr.b || 0), Number(pr.g || 0) + Number(pr.b || 0)];
+    const av = [Number(ab.g || 0), Number(ab.b || 0), Number(ab.g || 0) + Number(ab.b || 0)];
+    const pmv = [Number(pm.g || 0), Number(pm.b || 0), Number(pm.g || 0) + Number(pm.b || 0)];
+    const sv = [Number(sk.g || 0), Number(sk.b || 0), Number(sk.g || 0) + Number(sk.b || 0)];
+    [0, 1, 2].forEach(k => { tR[k] += [rg.g, rg.b, rg.t][k]; tP[k] += pv[k]; tA[k] += av[k]; tPm[k] += pmv[k]; tS[k] += sv[k]; });
+    r1.push({ lbl: fLbl[i], vals: [rg.g, rg.b, rg.t, ...pv, ...av] });
+    r2.push({ lbl: fLbl[i], vals: [...pmv, ...sv] });
+  });
+
+  drawTbl("PART A: REGISTERED, PRESENT & ABSENTEES", 30, ["REGISTERED", "PRESENT", "ABSENTEES"], r1, [...tR, ...tP, ...tA]);
+  drawTbl("PART B: PERMITTED & SICK", 46, ["PERMITTED", "SICK"], r2, [...tPm, ...tS]);
+
+  /* Asilimia Table */
+  chkY(42);
+  doc.setFontSize(9); doc.setFont(undefined, "bold"); doc.text("ATTENDANCE IN PERCENTAGE (% OF REGISTERED)", L, y); y += 3;
+  const pCols = [46, 35, 35, 35, 35];
+  doc.setFontSize(8); doc.setFillColor(226, 232, 240); doc.rect(L, y, W, 6.5, "F");
+  ["CLASS", "PRESENT %", "ABSENTEES %", "PERMITTED %", "SICK %"].forEach((h, i) => {
+    const px = L + pCols.slice(0, i).reduce((a, b) => a + b, 0);
+    doc.rect(px, y, pCols[i], 6.5); doc.text(h, px + pCols[i] / 2, y + 4.5, { align: "center" });
+  });
+  y += 6.5;
+  const putP = (lbl, arr, bld) => {
+    doc.setFont(undefined, bld ? "bold" : "normal");
+    if (bld) { doc.setFillColor(241, 245, 249); doc.rect(L, y, W, 6, "F"); }
+    [lbl, ...arr].forEach((v, i) => {
+      const px = L + pCols.slice(0, i).reduce((a, b) => a + b, 0);
+      doc.rect(px, y, pCols[i], 6); doc.text(String(v), i === 0 ? px + 2.5 : px + pCols[i] / 2, y + 4.2, i === 0 ? {} : { align: "center" });
+    });
+    y += 6;
+  };
+  forms.forEach((fm, i) => {
+    const rt = reg[fm]?.t || 0;
+    const arr = ["pres", "abs", "perm", "sick"].map(c => { const v = r.stats?.[fm]?.[c] || { g: 0, b: 0 }; const s = Number(v.g || 0) + Number(v.b || 0); return rt > 0 ? ((s / rt) * 100).toFixed(1) + "%" : "0.0%"; });
+    putP(fLbl[i], arr, false);
+  });
+  putP("TOTAL %", [tP[2], tA[2], tPm[2], tS[2]].map(v => tR[2] > 0 ? ((v / tR[2]) * 100).toFixed(1) + "%" : "0.0%"), true);
+  y += 6;
+
+  /* Kila Category Peke Yake Bila Kubebana */
+  chkY(12); doc.setFontSize(9.5); doc.setFont(undefined, "bold"); doc.text("EVENT ANALYSIS & COMMENTS", L, y); y += 4;
+  drawBox("SCHOOL EVENT:", r.events?.event);
+  drawBox("SCHOOL SECURITY:", r.events?.sec);
+  drawBox("SCHOOL VISITORS:", r.events?.vis);
+  drawBox("FOOD:", r.events?.food);
+  drawBox("NIGHT PREPARATION:", r.events?.night);
+  drawBox("ENGLISH CAMPING:", r.events?.eng);
+  if (r.events?.add) drawBox("ADD++ (MENTION):", r.events.add);
+  drawBox("T.O.D'S COMMENTS:", r.todComments);
+  drawBox("HEAD MASTER'S / SECOND MASTER'S COMMENTS:", r.headComments || "Pending");
+
+  chkY(18); doc.setDrawColor(15, 41, 66); doc.rect(L, y, W, 14);
+  doc.setFont(undefined, "bold"); doc.setFontSize(9.5);
+  doc.text(`OFFICIAL OFFICE STAMP: ${r.stamped ? r.stampedBy : "PENDING APPROVAL"}`, 105, y + 8.5, { align: "center" });
+
+  saveJsPdfMobile(doc, `TOD_Report_${r.date}.pdf`);
+};
+
+exportGatePassDoc = function (id, fmt) {
+  const g = gatePassList.find(x => x.id === id); if (!g) return;
+  if (fmt === "word") {
+    downloadWordDoc(`GatePass_${g.studentName}.doc`, `<h3 style="text-align:center;">STUDENTS PERMISSION GATE PASS</h3><p><b>STUDENT'S NAME:</b> ${esc(g.studentName)}</p><p><b>REASON(S):</b> ${esc(g.reason)}</p><p><b>LOCATION ORDERED TO:</b> ${esc(g.location)}</p><p><b>DEPART:</b> ${esc(g.depTime)} | <b>REPORT:</b> ${esc(g.repTime)}</p><p><b>T.O.D'S COMMENTS:</b> ${esc(g.todComments)}</p><p><b>SIGNATURE:</b> ${esc(g.signature || '____________________')}</p>`);
+    return;
+  }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome (https://) kupakua PDF!"); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const L = 14, W = 182; let y = 18;
+  doc.setFontSize(15); doc.setFont(undefined, "bold"); doc.text(String(schoolSettings.name).toUpperCase(), 105, y, { align: "center" }); y += 7;
+  doc.setFontSize(12); doc.text("STUDENTS PERMISSION GATE PASS", 105, y, { align: "center" }); y += 5;
+  doc.line(L, y, L + W, y); y += 6;
+  const putG = (lbl, val) => {
+    const ln = doc.splitTextToSize(String(val || "-"), W - 8);
+    const bh = Math.max(12, 7 + ln.length * 5);
+    doc.setDrawColor(150); doc.rect(L, y, W, bh);
+    doc.setFont(undefined, "bold"); doc.setFontSize(9); doc.text(lbl, L + 4, y + 5);
+    doc.setFont(undefined, "normal"); doc.setFontSize(10); doc.text(ln, L + 4, y + 10.5);
+    y += bh + 3;
+  };
+  putG("STUDENT'S NAME:", g.studentName);
+  putG("REASON(S) FOR PERMISSION:", g.reason);
+  putG("LOCATION ORDERED TO:", g.location);
+  putG("DEPARTING & REPORTING TIME:", `Departing: ${g.depTime}   |   Reporting: ${g.repTime}`);
+  putG("T.O.D'S COMMENTS:", g.todComments);
+  putG("STATUS:", g.returned ? "RETURNED" : "OUT / PENDING");
+  putG("HEAD MASTER / SECOND MASTER'S SIGNATURE:", g.signature || "PENDING SIGNATURE");
+  saveJsPdfMobile(doc, `GatePass_${g.studentName}.pdf`);
+};
