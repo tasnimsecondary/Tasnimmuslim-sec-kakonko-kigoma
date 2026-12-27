@@ -194,3 +194,149 @@ async function saveReportExtrasForm(e, examId, admNo) {
   if (db) { await db.from("student_report_extras").upsert([row], { onConflict: "exam_id,admission_no" }); await syncTaalumaBase(); }
   renderTaalumaResults("Sehemu B & C zimehifadhiwa!");
 }
+function exportBroadsheetDoc(fmt) {
+  const bs = computeBroadsheet(selectedResultExamId); if (!bs) return;
+  const exTitle = `${bs.ex.title} (${bs.ex.class_level} - ${bs.ex.exam_year})`;
+  if (fmt === "csv") {
+    const hdr = ["S/N", "STUDENTS NAME", "SEX", ...bs.subs, "TOTAL", "AVERAGE", "POINTS", "DIVISION", "POSITION"];
+    const rows = [hdr, ...bs.rows.map((r, i) => [i + 1, r.st.name.toUpperCase(), r.sex, ...bs.subs.map(sb => r.scores[sb].disp), r.satCount ? r.total : "-", r.satCount ? r.avg.toFixed(1) : "-", r.satCount ? r.pts : "-", r.div, r.pos])];
+    rows.push(["", "SUBJECT AVERAGE", "", ...bs.subs.map(sb => bs.subStats[sb].dist.SUM ? bs.subStats[sb].avg.toFixed(1) : "-")]);
+    rows.push(["", "SUBJECT GRADE", "", ...bs.subs.map(sb => bs.subStats[sb].grade)]);
+    rows.push(["", "SUBJECT POSITION", "", ...bs.subs.map(sb => bs.subStats[sb].pos)]);
+    rows.push(["", "CLASS AVERAGE", "", bs.classAvg.toFixed(2)]);
+    downloadCsv(`MASTER_RESULTS_${bs.ex.class_level}_${bs.ex.exam_year}.csv`, rows); return;
+  }
+  if (fmt === "word") {
+    const sh = bs.subs.map(s => `<th>${esc(s.slice(0, 7))}</th>`).join("");
+    const sr = bs.rows.map((r, i) => `<tr><td>${i + 1}</td><td style="text-align:left;">${esc(r.st.name.toUpperCase())}</td><td>${r.sex}</td>${bs.subs.map(sb => `<td>${esc(r.scores[sb].disp)}</td>`).join("")}<td>${r.satCount ? r.total : '-'}</td><td>${r.satCount ? r.avg.toFixed(1) : '-'}</td><td>${r.satCount ? r.pts : '-'}</td><td><b>${r.div}</b></td><td><b>${r.pos}</b></td></tr>`).join("");
+    const pr = ["I","II","III","IV","0","INC","ABS"].map(k => `<tr><td style="text-align:left;">${k==='ABS'?'ABSENTEES':k==='INC'?'INCOMPLETE':'DIV '+k}</td><td>${bs.perf[k].F}</td><td>${bs.perf[k].M}</td><td><b>${bs.perf[k].T}</b></td></tr>`).join("");
+    const dr = bs.subs.map(sb => { const d = bs.subStats[sb].dist; return `<tr><td style="text-align:left;">${esc(sb)}</td><td>${d.A}</td><td>${d.B}</td><td>${d.C}</td><td>${d.D}</td><td>${d.F}</td><td><b>${d.SUM}</b></td></tr>`; }).join("");
+    downloadWordDoc(`MASTER_RESULTS_${bs.ex.class_level}.doc`, `<h3 style="text-align:center;">${esc(schoolSettings.name.toUpperCase())}<br>${esc(exTitle)}</h3><table><thead><tr><th>S/N</th><th>STUDENT NAME</th><th>SEX</th>${sh}<th>TOT</th><th>AVG</th><th>PTS</th><th>DIV</th><th>POS</th></tr></thead><tbody>${sr}</tbody></table><h4>PERFORMANCE SUMMARY</h4><table><thead><tr><th>CATEGORY</th><th>F</th><th>M</th><th>TOTAL</th></tr></thead><tbody>${pr}</tbody></table><h4>GRADE DISTRIBUTION</h4><table><thead><tr><th>SUBJECT</th><th>A</th><th>B</th><th>C</th><th>D</th><th>F</th><th>SUM</th></tr></thead><tbody>${dr}</tbody></table>`);
+    return;
+  }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome (https://) kupakua PDF!"); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const L = 10, W = 277; let y = 12;
+  doc.setFontSize(13); doc.setFont(undefined, "bold"); doc.text(String(schoolSettings.name).toUpperCase(), 148.5, y, { align: "center" }); y += 5;
+  doc.setFontSize(10); doc.text(exTitle, 148.5, y, { align: "center" }); y += 5;
+
+  const sW = Math.min(16, (W - 117) / Math.max(1, bs.subs.length));
+  const cols = [8, 48, 9, ...bs.subs.map(() => sW), 11, 11, 10, 10, 10];
+  const hdrs = ["S/N", "STUDENTS NAME", "SEX", ...bs.subs.map(s => s.slice(0, 5).toUpperCase()), "TOT", "AVG", "PTS", "DIV", "POS"];
+  const drawRow = (vals, bld, fill) => {
+    if (y > 192) { doc.addPage(); y = 12; }
+    doc.setFont(undefined, bld ? "bold" : "normal"); doc.setFontSize(6.5);
+    if (fill) { doc.setFillColor(226, 232, 240); doc.rect(L, y, cols.reduce((a, b) => a + b, 0), 5.5, "F"); }
+    let x = L;
+    vals.forEach((v, i) => {
+      doc.rect(x, y, cols[i], 5.5);
+      doc.text(String(v).slice(0, i === 1 ? 26 : 8), i === 1 ? x + 1 : x + cols[i] / 2, y + 3.8, i === 1 ? {} : { align: "center" });
+      x += cols[i];
+    });
+    y += 5.5;
+  };
+  drawRow(hdrs, true, true);
+  bs.rows.forEach((r, i) => drawRow([i + 1, r.st.name.toUpperCase(), r.sex, ...bs.subs.map(sb => r.scores[sb].disp), r.satCount ? r.total : "-", r.satCount ? r.avg.toFixed(1) : "-", r.satCount ? r.pts : "-", r.div, r.pos], false, false));
+  drawRow(["", "SUBJECT AVG", "", ...bs.subs.map(sb => bs.subStats[sb].dist.SUM ? bs.subStats[sb].avg.toFixed(1) : "-"), "", "", "", "", ""], true, true);
+  drawRow(["", "SUBJECT GRADE", "", ...bs.subs.map(sb => bs.subStats[sb].grade), "", "", "", "", ""], true, false);
+  drawRow(["", "SUBJECT POS", "", ...bs.subs.map(sb => bs.subStats[sb].pos), "", "", "", "", ""], true, false);
+  y += 5; if (y > 165) { doc.addPage(); y = 14; }
+  doc.setFontSize(8.5); doc.setFont(undefined, "bold"); doc.text(`CLASS AVERAGE: ${bs.classAvg.toFixed(2)}  |  SAT: ${bs.satCountTotal}/${bs.rows.length}  |  PASSED: ${bs.passed.T}  |  FAILED: ${bs.failed.T}`, L, y);
+  saveJsPdfMobile(doc, `MASTER_RESULTS_${bs.ex.class_level}_${bs.ex.exam_year}.pdf`);
+}
+
+function buildSingleReportHtml(bs, row) {
+  const ext = getReportExtra(bs.ex.id, row.st.admissionNo), maxTot = bs.subs.length * 100;
+  const subRows = bs.subs.map(sb => { const sc = row.scores[sb]; return `<tr><td style="text-align:left;">${esc(sb.toUpperCase())}</td><td>${sc.raw !== null ? sc.raw : sc.disp}</td><td><b>${sc.grade}</b></td><td>${autoRemarkSw(sc.grade)}</td></tr>`; }).join("");
+  const aSc = ext.arabic_score || (row.scores["Arabic"]?.raw ?? "");
+  const condItems = [["a","Kutii na kufuata sheria za shule"],["b","Heshima kwa walimu na wanafunzi wenzake"],["c","Kuhudhuria katika ibada"],["d","Kuhudhuria darasani"],["e","Kujituma katika shughuli za nje"],["f","Usafi wa kimwili na mavazi"],["g","Kushiriki katika michezo"]];
+  const condRows = condItems.map(([k, l]) => `<tr><td style="text-align:left;">(${k}) ${l}</td><td><b>${esc(ext.conduct_json?.[k]?.g || "B")}</b></td><td>${esc(ext.conduct_json?.[k]?.m || "Nzuri")}</td></tr>`).join("");
+  return `
+    <div style="text-align:center;"><b>${esc(schoolSettings.name.toUpperCase())}</b><br><b>TAARIFA YA MAENDELEO YA MWANAFUNZI KITAALUMA NA NIDHAMU</b><br><small>${esc(bs.ex.title)}</small></div>
+    <p><b>Jina:</b> ${esc(row.st.name.toUpperCase())} &nbsp; | &nbsp; <b>Kidato:</b> ${esc(bs.ex.class_level)} &nbsp; | &nbsp; <b>S/N:</b> ${esc(row.st.admissionNo)}</p>
+    <h4>SEHEMU A: MAENDELEO YA KITAALUMA</h4>
+    <table><thead><tr><th>SOMO</th><th>ALAMA</th><th>GREDI</th><th>MAONI</th></tr></thead><tbody>${subRows}<tr><td><b>JUMLA</b></td><td colspan="3"><b>${row.total} kati ya ${maxTot}</b></td></tr></tbody></table>
+    <p>Mwanao amepata jumla ya alama <b>${row.total}</b> kati ya <b>${maxTot}</b>. Wastani: <b>${row.avg.toFixed(2)}</b> | Division: <b>${row.div}</b> | Pointi: <b>${row.pts}</b> | Nafasi: <b>${row.pos} kati ya ${bs.rows.length}</b>. Maendeleo yake kitaaluma ni: <b>${autoRemarkSw(calcGrade(row.avg))}</b>.</p>
+    <h4>SEHEMU B: MAENDELEO YA MASOMO YA DINI</h4>
+    <table><thead><tr><th>SOMO</th><th>ALAMA</th><th>GREDI</th><th>MAONI</th></tr></thead><tbody><tr><td style="text-align:left;">QURAN NA HADITHI</td><td>${esc(ext.quran_score || "-")}</td><td>${esc(calcGrade(ext.quran_score))}</td><td>${esc(autoRemarkSw(calcGrade(ext.quran_score)))}</td></tr><tr><td style="text-align:left;">LUGHA YA KIARABU</td><td>${esc(aSc || "-")}</td><td>${esc(calcGrade(aSc))}</td><td>${esc(autoRemarkSw(calcGrade(aSc)))}</td></tr></tbody></table>
+    <p><b>Maoni ya Mwalimu wa Dini:</b> ${esc(ext.dini_comment || "____________________")} &nbsp; | &nbsp; <b>Saini:</b> ${esc(ext.dini_sign || "____________")}</p>
+    <h4>SEHEMU C: MAENDELEO YA KINIDHAMU</h4>
+    <table><thead><tr><th>TABIA</th><th>GREDI</th><th>MAONI</th></tr></thead><tbody>${condRows}</tbody></table>
+    <p><b>Maoni ya Mwalimu wa Taaluma:</b> ${esc(ext.academic_comment || "____________________")}<br><br><b>Saini ya Mwalimu wa Taaluma:</b> ____________________ &nbsp;&nbsp; <b>Saini ya Mkuu wa Shule:</b> ____________________</p>`;
+}
+
+function drawSingleReportOnPdf(doc, bs, row) {
+  const ext = getReportExtra(bs.ex.id, row.st.admissionNo), L = 12, W = 186; let y = 12;
+  doc.setFontSize(12); doc.setFont(undefined, "bold"); doc.text(String(schoolSettings.name).toUpperCase(), 105, y, { align: "center" }); y += 5;
+  doc.setFontSize(9.5); doc.text("TAARIFA YA MAENDELEO YA MWANAFUNZI KITAALUMA NA NIDHAMU", 105, y, { align: "center" }); y += 4.5;
+  doc.setFontSize(8.5); doc.text(String(bs.ex.title), 105, y, { align: "center" }); y += 4;
+  doc.line(L, y, L + W, y); y += 5;
+  doc.text(`JINA: ${row.st.name.toUpperCase()}   |   KIDATO: ${bs.ex.class_level}   |   S/N: ${row.st.admissionNo}`, L, y); y += 5;
+
+  const putTbl = (hdrs, widths, rws) => {
+    doc.setFontSize(7.5); doc.setFont(undefined, "bold"); doc.setFillColor(226, 232, 240); doc.rect(L, y, W, 5.5, "F");
+    let x = L; hdrs.forEach((h, i) => { doc.rect(x, y, widths[i], 5.5); doc.text(h, i === 0 ? x + 2 : x + widths[i] / 2, y + 3.8, i === 0 ? {} : { align: "center" }); x += widths[i]; });
+    y += 5.5; doc.setFont(undefined, "normal");
+    rws.forEach(rw => {
+      x = L; rw.forEach((v, i) => { doc.rect(x, y, widths[i], 5); doc.text(String(v).slice(0, 44), i === 0 ? x + 2 : x + widths[i] / 2, y + 3.5, i === 0 ? {} : { align: "center" }); x += widths[i]; });
+      y += 5;
+    });
+  };
+
+  doc.setFontSize(8.5); doc.setFont(undefined, "bold"); doc.text("SEHEMU A: MAENDELEO YA KITAALUMA", L, y); y += 2;
+  putTbl(["SOMO", "ALAMA", "GREDI", "MAONI"], [82, 26, 24, 54], [
+    ...bs.subs.map(sb => { const sc = row.scores[sb]; return [sb.toUpperCase(), sc.raw !== null ? sc.raw : sc.disp, sc.grade, autoRemarkSw(sc.grade)]; }),
+    ["JUMLA YA ALAMA", `${row.total} / ${bs.subs.length * 100}`, "-", "-"]
+  ]);
+  y += 4; doc.setFontSize(8); doc.setFont(undefined, "bold");
+  doc.text(`Wastani: ${row.avg.toFixed(2)}  |  Division: ${row.div}  |  Pointi: ${row.pts}  |  Nafasi: ${row.pos} kati ya ${bs.rows.length}  |  Maendeleo: ${autoRemarkSw(calcGrade(row.avg))}`, L, y); y += 5;
+
+  doc.setFontSize(8.5); doc.text("SEHEMU B: MAENDELEO YA MASOMO YA DINI", L, y); y += 2;
+  const aSc = ext.arabic_score || (row.scores["Arabic"]?.raw ?? "");
+  putTbl(["SOMO", "ALAMA", "GREDI", "MAONI"], [82, 26, 24, 54], [
+    ["QURAN NA HADITHI", ext.quran_score || "-", calcGrade(ext.quran_score), autoRemarkSw(calcGrade(ext.quran_score))],
+    ["LUGHA YA KIARABU", aSc || "-", calcGrade(aSc), autoRemarkSw(calcGrade(aSc))]
+  ]);
+  y += 4; doc.setFontSize(8); doc.setFont(undefined, "normal");
+  doc.text(`Maoni ya Mwalimu wa Dini: ${ext.dini_comment || "____________________"}   |   Saini: ${ext.dini_sign || "____________"}`, L, y); y += 5;
+
+  doc.setFontSize(8.5); doc.setFont(undefined, "bold"); doc.text("SEHEMU C: MAENDELEO YA KINIDHAMU", L, y); y += 2;
+  const condItems = [["a","Kutii na kufuata sheria za shule"],["b","Heshima kwa walimu na wanafunzi wenzake"],["c","Kuhudhuria katika ibada"],["d","Kuhudhuria darasani"],["e","Kujituma katika shughuli za nje"],["f","Usafi wa kimwili na mavazi"],["g","Kushiriki katika michezo"]];
+  putTbl(["TABIA", "GREDI", "MAONI"], [96, 24, 66], condItems.map(([k, l]) => [`(${k}) ${l}`, ext.conduct_json?.[k]?.g || "B", ext.conduct_json?.[k]?.m || "Nzuri"]));
+  y += 5; doc.setFontSize(8);
+  doc.text(`Maoni ya Mwalimu wa Taaluma: ${ext.academic_comment || "____________________________________"}`, L, y); y += 7;
+  doc.text("Saini ya Mwalimu wa Taaluma: ______________________      Saini ya Mkuu wa Shule: ______________________", L, y);
+}
+
+function exportSingleReportDoc(admNo, fmt) {
+  const bs = computeBroadsheet(selectedResultExamId); if (!bs) return;
+  const row = bs.rows.find(r => r.st.admissionNo === admNo); if (!row) return;
+  if (fmt === "word") { downloadWordDoc(`Report_${row.st.admissionNo}.doc`, buildSingleReportHtml(bs, row)); return; }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome (https://) kupakua PDF!"); return; }
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  drawSingleReportOnPdf(doc, bs, row);
+  saveJsPdfMobile(doc, `Report_${row.st.admissionNo}.pdf`);
+}
+
+function exportAllClassReportsDoc(fmt) {
+  const bs = computeBroadsheet(selectedResultExamId); if (!bs || !bs.rows.length) return;
+  if (fmt === "word") {
+    const htmlAll = bs.rows.map((r, i) => (i > 0 ? `<br clear="all" style="page-break-before:always;" />` : "") + buildSingleReportHtml(bs, r)).join("");
+    downloadWordDoc(`Reports_${bs.ex.class_level}_${bs.ex.exam_year}.doc`, htmlAll); return;
+  }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome (https://) kupakua PDF!"); return; }
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  bs.rows.forEach((r, i) => { if (i > 0) doc.addPage(); drawSingleReportOnPdf(doc, bs, r); });
+  saveJsPdfMobile(doc, `Reports_${bs.ex.class_level}_${bs.ex.exam_year}.pdf`);
+}
+
+/* Mkuu aone Tab ya Matokeo ndani ya Taaluma */
+const _origMkuuT3 = renderMkuuTaalumaAdmin;
+renderMkuuTaalumaAdmin = function (toast) {
+  _origMkuuT3(toast);
+  const hdr = $("portalDynamicContent")?.querySelector(".subview-card div[style*='flex-wrap']");
+  if (hdr) hdr.insertAdjacentHTML("beforeend", `<button class="pill-btn teal-active" onclick="renderTaalumaResults()">📊 Matokeo (Results)</button>`);
+};
+
+syncTaalumaBase();
