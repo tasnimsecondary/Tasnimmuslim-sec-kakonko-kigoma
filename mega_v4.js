@@ -558,3 +558,176 @@ renderStaffPortal = function () {
 };
 
 syncSettings(); syncMessages(); syncTaalumaBase();
+/* === HORIZONTAL PERFORMANCE SUMMARY & SUBJECT SUMMARY (SCREEN, PDF, WORD & EXCEL) === */
+function buildHorizSummaryHtml(bs, forWord) {
+  const sat = bs.satCountTotal, reg = bs.rows.length;
+  const passPct = sat > 0 ? ((bs.passed.T / sat) * 100).toFixed(1) + "%" : "0.0%";
+  const failPct = sat > 0 ? ((bs.failed.T / sat) * 100).toFixed(1) + "%" : "0.0%";
+  const rotStyle = forWord ? "mso-rotate:90;font-weight:700;" : "writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;font-weight:700;padding:6px 3px;height:105px;";
+
+  const pHdrs = ["CATEGORY", "DIVISION I", "DIVISION II", "DIVISION III", "DIVISION IV", "DIVISION 0", "INCOMPLETE (INC)", "ABSENTEES", "TOTAL SAT / REGISTERED", "PASSED (Div I-IV)", "FAILED (Div 0)"];
+  const pColsHtml = pHdrs.map((h, i) => {
+    const bg = i === 9 ? "background:#dcfce7;" : i === 10 ? "background:#fee2e2;" : "";
+    return `<th style="${bg}vertical-align:bottom;"><div style="${i === 0 ? '' : rotStyle}">${h}</div></th>`;
+  }).join("");
+
+  const pRow = (sexKey, isTot) => {
+    const divKeys = ["I", "II", "III", "IV", "0", "INC", "ABS"];
+    const dCells = divKeys.map(k => `<td>${isTot ? `<b>${bs.perf[k].T}</b>` : bs.perf[k][sexKey]}</td>`).join("");
+    const satCell = sexKey === "F" ? `<td rowspan="3" style="vertical-align:middle;font-weight:800;background:#f8fafc;">${sat} / ${reg}</td>` : "";
+    const passVal = isTot ? `<b>${bs.passed.T} (${passPct})</b>` : bs.passed[sexKey];
+    const failVal = isTot ? `<b>${bs.failed.T} (${failPct})</b>` : bs.failed[sexKey];
+    return `<tr style="${isTot ? 'background:#f1f5f9;font-weight:700;' : ''}"><td><b>${isTot ? 'TOTAL' : sexKey}</b></td>${dCells}${satCell}<td style="background:#dcfce7;">${passVal}</td><td style="background:#fee2e2;">${failVal}</td></tr>`;
+  };
+
+  const sHdrs = `<th style="text-align:left;">SUBJECT</th>` + bs.subs.map(sb => `<th style="vertical-align:bottom;"><div style="${bs.subs.length > 6 ? rotStyle : ''}">${esc(sb)}</div></th>`).join("");
+  const gRows = ["A", "B", "C", "D", "F", "SUM"].map(g => {
+    const bld = g === "SUM";
+    return `<tr style="${bld ? 'background:#e2e8f0;font-weight:800;' : ''}"><td><b>${g}</b></td>${bs.subs.map(sb => `<td>${bld ? `<b>${bs.subStats[sb].dist.SUM}</b>` : bs.subStats[sb].dist[g]}</td>`).join("")}</tr>`;
+  }).join("");
+
+  return `
+    <p class="section-heading" style="margin-top:16px;">1. PERFORMANCE SUMMARY</p>
+    <div class="table-scroll"><table class="data-table" border="1" style="text-align:center;border-collapse:collapse;">
+      <thead><tr>${pColsHtml}</tr></thead>
+      <tbody>${pRow("F", false)}${pRow("M", false)}${pRow("T", true)}</tbody>
+    </table></div>
+    <p class="section-heading" style="margin-top:16px;">2. DIVISION SUMMARY PER SUBJECT (A - F)</p>
+    <div class="table-scroll"><table class="data-table" border="1" style="text-align:center;border-collapse:collapse;">
+      <thead><tr>${sHdrs}</tr></thead>
+      <tbody>${gRows}</tbody>
+    </table></div>`;
+}
+
+const _origResHoriz = renderTaalumaResults;
+renderTaalumaResults = function (toast) {
+  _origResHoriz(toast);
+  if (resSubTab !== "broadsheet") return;
+  const card = $("portalDynamicContent")?.querySelector(".subview-card");
+  if (!card || card.textContent.includes("Hakuna mtihani")) return;
+  const bs = computeBroadsheet(selectedResultExamId); if (!bs) return;
+  const headings = card.querySelectorAll("p.section-heading");
+  headings.forEach(h => {
+    if (h.textContent.includes("PERFORMANCE SUMMARY") || h.textContent.includes("DIVISION SUMMARY")) {
+      const tblWrap = h.nextElementSibling;
+      if (tblWrap) tblWrap.remove();
+      h.remove();
+    }
+  });
+  card.insertAdjacentHTML("beforeend", buildHorizSummaryHtml(bs, false));
+};
+
+exportBroadsheetDoc = function (fmt) {
+  const bs = computeBroadsheet(selectedResultExamId); if (!bs) return;
+  const exTitle = `${bs.ex.title} (${bs.ex.class_level} - ${bs.ex.exam_year})`;
+  const sat = bs.satCountTotal, reg = bs.rows.length;
+  const passPct = sat > 0 ? ((bs.passed.T / sat) * 100).toFixed(1) + "%" : "0.0%";
+  const failPct = sat > 0 ? ((bs.failed.T / sat) * 100).toFixed(1) + "%" : "0.0%";
+
+  if (fmt === "csv") {
+    const hdr = ["S/N", "STUDENTS NAME", "SEX", ...bs.subs, "TOTAL", "AVERAGE", "POINTS", "DIVISION", "POSITION"];
+    const rows = [hdr, ...bs.rows.map((r, i) => [i + 1, r.st.name.toUpperCase(), r.sex, ...bs.subs.map(sb => r.scores[sb].disp), r.satCount ? r.total : "-", r.satCount ? r.avg.toFixed(1) : "-", r.satCount ? r.pts : "-", r.div, r.pos])];
+    rows.push(["", "SUBJECT AVERAGE", "", ...bs.subs.map(sb => bs.subStats[sb].dist.SUM ? bs.subStats[sb].avg.toFixed(1) : "-")]);
+    rows.push(["", "SUBJECT GRADE", "", ...bs.subs.map(sb => bs.subStats[sb].grade)]);
+    rows.push(["", "SUBJECT POSITION", "", ...bs.subs.map(sb => bs.subStats[sb].pos)]);
+    rows.push(["", "CLASS AVERAGE", "", bs.classAvg.toFixed(2)]);
+    rows.push([]);
+    rows.push(["PERFORMANCE SUMMARY"]);
+    rows.push(["CATEGORY", "DIV I", "DIV II", "DIV III", "DIV IV", "DIV 0", "INC", "ABSENTEES", "TOTAL SAT / REG", "PASSED (I-IV)", "FAILED (0)"]);
+    rows.push(["F", bs.perf.I.F, bs.perf.II.F, bs.perf.III.F, bs.perf.IV.F, bs.perf["0"].F, bs.perf.INC.F, bs.perf.ABS.F, `${sat} / ${reg}`, bs.passed.F, bs.failed.F]);
+    rows.push(["M", bs.perf.I.M, bs.perf.II.M, bs.perf.III.M, bs.perf.IV.M, bs.perf["0"].M, bs.perf.INC.M, bs.perf.ABS.M, "", bs.passed.M, bs.failed.M]);
+    rows.push(["TOTAL", bs.perf.I.T, bs.perf.II.T, bs.perf.III.T, bs.perf.IV.T, bs.perf["0"].T, bs.perf.INC.T, bs.perf.ABS.T, `${sat} / ${reg}`, `${bs.passed.T} (${passPct})`, `${bs.failed.T} (${failPct})`]);
+    rows.push([]);
+    rows.push(["DIVISION SUMMARY PER SUBJECT (A - F)"]);
+    rows.push(["SUBJECT", ...bs.subs]);
+    ["A", "B", "C", "D", "F", "SUM"].forEach(g => rows.push([g, ...bs.subs.map(sb => g === "SUM" ? bs.subStats[sb].dist.SUM : bs.subStats[sb].dist[g])]));
+    downloadCsv(`MASTER_RESULTS_${bs.ex.class_level}_${bs.ex.exam_year}.csv`, rows); return;
+  }
+
+  if (fmt === "word") {
+    const sh = bs.subs.map(s => `<th>${esc(s.slice(0, 7))}</th>`).join("");
+    const sr = bs.rows.map((r, i) => `<tr><td>${i + 1}</td><td style="text-align:left;">${esc(r.st.name.toUpperCase())}</td><td>${r.sex}</td>${bs.subs.map(sb => `<td>${esc(r.scores[sb].disp)}</td>`).join("")}<td>${r.satCount ? r.total : '-'}</td><td>${r.satCount ? r.avg.toFixed(1) : '-'}</td><td>${r.satCount ? r.pts : '-'}</td><td><b>${r.div}</b></td><td><b>${r.pos}</b></td></tr>`).join("");
+    const sumR = (l, fn) => `<tr style="background:#f1f5f9;font-weight:700;"><td colspan="3">${l}</td>${bs.subs.map(sb => `<td>${fn(sb)}</td>`).join("")}<td colspan="5"></td></tr>`;
+    downloadWordDoc(`MASTER_RESULTS_${bs.ex.class_level}.doc`, `<h3 style="text-align:center;">${esc(schoolSettings.name.toUpperCase())}<br>${esc(exTitle)}</h3><table><thead><tr><th>S/N</th><th>STUDENT NAME</th><th>SEX</th>${sh}<th>TOT</th><th>AVG</th><th>PTS</th><th>DIV</th><th>POS</th></tr></thead><tbody>${sr}${sumR("SUBJECT AVERAGE", sb => bs.subStats[sb].dist.SUM ? bs.subStats[sb].avg.toFixed(1) : "-")}${sumR("SUBJECT GRADE", sb => bs.subStats[sb].grade)}${sumR("SUBJECT POSITION", sb => bs.subStats[sb].pos)}<tr><td colspan="3"><b>CLASS AVERAGE</b></td><td colspan="${bs.subs.length + 5}"><b>${bs.classAvg.toFixed(2)}</b></td></tr></tbody></table>${buildHorizSummaryHtml(bs, true)}`);
+    return;
+  }
+
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome kupakua PDF!"); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+  const L = 10, W = 277; let y = 12;
+  doc.setFontSize(13); doc.setFont(undefined, "bold"); doc.text(String(schoolSettings.name).toUpperCase(), 148.5, y, { align: "center" }); y += 5;
+  doc.setFontSize(10); doc.text(exTitle, 148.5, y, { align: "center" }); y += 5;
+
+  const sW = Math.min(16, (W - 117) / Math.max(1, bs.subs.length));
+  const cols = [8, 48, 9, ...bs.subs.map(() => sW), 11, 11, 10, 10, 10];
+  const hdrs = ["S/N", "STUDENTS NAME", "SEX", ...bs.subs.map(s => s.slice(0, 5).toUpperCase()), "TOT", "AVG", "PTS", "DIV", "POS"];
+  const drawRow = (vals, bld, fill) => {
+    if (y > 192) { doc.addPage(); y = 12; }
+    doc.setFont(undefined, bld ? "bold" : "normal"); doc.setFontSize(6.5);
+    if (fill) { doc.setFillColor(226, 232, 240); doc.rect(L, y, cols.reduce((a, b) => a + b, 0), 5.5, "F"); }
+    let x = L;
+    vals.forEach((v, i) => { doc.rect(x, y, cols[i], 5.5); doc.text(String(v).slice(0, i === 1 ? 26 : 8), i === 1 ? x + 1 : x + cols[i] / 2, y + 3.8, i === 1 ? {} : { align: "center" }); x += cols[i]; });
+    y += 5.5;
+  };
+  drawRow(hdrs, true, true);
+  bs.rows.forEach((r, i) => drawRow([i + 1, r.st.name.toUpperCase(), r.sex, ...bs.subs.map(sb => r.scores[sb].disp), r.satCount ? r.total : "-", r.satCount ? r.avg.toFixed(1) : "-", r.satCount ? r.pts : "-", r.div, r.pos], false, false));
+  drawRow(["", "SUBJECT AVG", "", ...bs.subs.map(sb => bs.subStats[sb].dist.SUM ? bs.subStats[sb].avg.toFixed(1) : "-"), "", "", "", "", ""], true, true);
+  drawRow(["", "SUBJECT GRADE", "", ...bs.subs.map(sb => bs.subStats[sb].grade), "", "", "", "", ""], true, false);
+  drawRow(["", "SUBJECT POS", "", ...bs.subs.map(sb => bs.subStats[sb].pos), "", "", "", "", ""], true, false);
+  y += 5; doc.setFontSize(8.5); doc.setFont(undefined, "bold"); doc.text(`CLASS AVERAGE: ${bs.classAvg.toFixed(2)}`, L, y); y += 8;
+
+  /* 1. HORIZONTAL PERFORMANCE SUMMARY ON PDF */
+  if (y > 142) { doc.addPage(); y = 14; }
+  doc.setFontSize(9); doc.setFont(undefined, "bold"); doc.text("1. PERFORMANCE SUMMARY", L, y); y += 3;
+  const pCols = [24, 21, 21, 21, 21, 21, 23, 22, 31, 36, 36];
+  const pHdr = ["CATEGORY", "DIV I", "DIV II", "DIV III", "DIV IV", "DIV 0", "INC", "ABSENTEES", "SAT / REG", "PASSED (I-IV)", "FAILED (0)"];
+  const hH = 24;
+  let px = L; doc.setFontSize(7);
+  pHdr.forEach((h, i) => {
+    if (i === 9) { doc.setFillColor(220, 252, 231); doc.rect(px, y, pCols[i], hH, "F"); }
+    else if (i === 10) { doc.setFillColor(254, 226, 226); doc.rect(px, y, pCols[i], hH, "F"); }
+    else { doc.setFillColor(226, 232, 240); doc.rect(px, y, pCols[i], hH, "F"); }
+    doc.rect(px, y, pCols[i], hH);
+    if (i === 0) doc.text(h, px + 2, y + hH / 2 + 1);
+    else doc.text(h, px + pCols[i] / 2 + 1.5, y + hH - 2, { angle: 90 });
+    px += pCols[i];
+  });
+  y += hH;
+  const putPR = (lbl, arr, isTot, rIdx) => {
+    px = L; doc.setFont(undefined, isTot ? "bold" : "normal"); doc.setFontSize(7.5);
+    arr.forEach((v, i) => {
+      if (i === 9) { doc.setFillColor(220, 252, 231); doc.rect(px, y, pCols[i], 6, "F"); }
+      if (i === 10) { doc.setFillColor(254, 226, 226); doc.rect(px, y, pCols[i], 6, "F"); }
+      if (i !== 8) { doc.rect(px, y, pCols[i], 6); doc.text(String(v), px + pCols[i] / 2, y + 4.2, { align: "center" }); }
+      else if (rIdx === 0) { doc.rect(px, y, pCols[i], 18); doc.text(`${sat} / ${reg}`, px + pCols[i] / 2, y + 10.5, { align: "center" }); }
+      px += pCols[i];
+    });
+    y += 6;
+  };
+  putPR("F", ["F", bs.perf.I.F, bs.perf.II.F, bs.perf.III.F, bs.perf.IV.F, bs.perf["0"].F, bs.perf.INC.F, bs.perf.ABS.F, "", bs.passed.F, bs.failed.F], false, 0);
+  putPR("M", ["M", bs.perf.I.M, bs.perf.II.M, bs.perf.III.M, bs.perf.IV.M, bs.perf["0"].M, bs.perf.INC.M, bs.perf.ABS.M, "", bs.passed.M, bs.failed.M], false, 1);
+  putPR("TOTAL", ["TOTAL", bs.perf.I.T, bs.perf.II.T, bs.perf.III.T, bs.perf.IV.T, bs.perf["0"].T, bs.perf.INC.T, bs.perf.ABS.T, "", `${bs.passed.T} (${passPct})`, `${bs.failed.T} (${failPct})`], true, 2);
+  y += 8;
+
+  /* 2. HORIZONTAL DIVISION SUMMARY PER SUBJECT */
+  if (y > 140) { doc.addPage(); y = 14; }
+  doc.setFontSize(9); doc.setFont(undefined, "bold"); doc.text("2. DIVISION SUMMARY PER SUBJECT (A - F)", L, y); y += 3;
+  const subColW = (W - 24) / Math.max(1, bs.subs.length);
+  const shH = 26; let sx = L; doc.setFontSize(7);
+  doc.setFillColor(226, 232, 240); doc.rect(sx, y, 24, shH, "F"); doc.rect(sx, y, 24, shH); doc.text("SUBJECT", sx + 2, y + shH / 2 + 1); sx += 24;
+  bs.subs.forEach(sb => {
+    doc.setFillColor(226, 232, 240); doc.rect(sx, y, subColW, shH, "F"); doc.rect(sx, y, subColW, shH);
+    doc.text(sb.slice(0, 18), sx + subColW / 2 + 1.5, y + shH - 2, { angle: 90 }); sx += subColW;
+  });
+  y += shH;
+  ["A", "B", "C", "D", "F", "SUM"].forEach(g => {
+    sx = L; doc.setFont(undefined, g === "SUM" ? "bold" : "normal"); doc.setFontSize(7.5);
+    if (g === "SUM") { doc.setFillColor(226, 232, 240); doc.rect(L, y, W, 5.5, "F"); }
+    doc.rect(sx, y, 24, 5.5); doc.text(g, sx + 12, y + 4, { align: "center" }); sx += 24;
+    bs.subs.forEach(sb => { doc.rect(sx, y, subColW, 5.5); doc.text(String(g === "SUM" ? bs.subStats[sb].dist.SUM : bs.subStats[sb].dist[g]), sx + subColW / 2, y + 4, { align: "center" }); sx += subColW; });
+    y += 5.5;
+  });
+
+  saveJsPdfMobile(doc, `MASTER_RESULTS_${bs.ex.class_level}_${bs.ex.exam_year}.pdf`);
+};
