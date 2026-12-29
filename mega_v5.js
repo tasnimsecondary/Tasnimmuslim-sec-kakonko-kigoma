@@ -278,3 +278,210 @@ function exportTzRegisterCsv() {
   });
   downloadCsv(`Register_${regCls}_${MONTH_NAMES_SW[regMo - 1]}_${regYr}.csv`, rows);
 }
+/* === UNGANISHA REGISTER, SECOND MASTER STUDENT REG, PROMOTION, RUHUSA KWA MAJINA, HIDE/SHOW & MZAZI === */
+
+/* 1. Unganisha TZ Register kwa Mkuu (Class Attendance) & Kujenga Hide/Show Helper */
+const _origOpenMkuuV5 = openMkuuModule;
+openMkuuModule = async function (m) {
+  if (m === "attendance") {
+    mkuuSub = m; $("portalHeroCard").style.display = "none";
+    await Promise.all([syncTaalumaBase(), syncStudentsDb(), syncRegistersDb()]);
+    regBackMode = "mkuu"; renderTzRegisterView();
+    window.scrollTo({ top: 0, behavior: "smooth" }); return;
+  }
+  return _origOpenMkuuV5(m);
+};
+
+/* 2. Second Master apate Student Registration & TZ Register + T.O.D apate TZ Register */
+const _origTodV5 = renderTodProMain;
+renderTodProMain = function (toast) {
+  _origTodV5(toast);
+  const box = $("portalDynamicContent"); if (!box) return;
+  const isTod = role === "staff" && currentStaffObj && schoolSettings.currentTodId === currentStaffObj.id;
+  if (role === "staff" && isSecondMaster()) {
+    const ext = $("secMExtras");
+    if (ext && !$("secRegBtn")) {
+      ext.insertAdjacentHTML("beforeend", `
+        <button id="secRegBtn" class="pill-btn" style="background:#059669;color:#fff;" onclick="openSecMasterStdReg()">🎒 Student Registration</button>
+        <button class="pill-btn" style="background:#0f2942;color:#fff;" onclick="regBackMode='sec';syncRegistersDb().then(()=>renderTzRegisterView())">📒 Class Registers</button>`);
+    }
+  } else if (isTod) {
+    const hdr = box.querySelector(".subview-header");
+    if (hdr && !$("todRegBtn")) {
+      hdr.insertAdjacentHTML("afterend", `<div style="margin-bottom:8px;"><button id="todRegBtn" class="pill-btn active" onclick="regBackMode='tod';syncRegistersDb().then(()=>renderTzRegisterView())">📒 Tazama Class Registers</button></div>`);
+    }
+  }
+};
+
+async function openSecMasterStdReg() {
+  await Promise.all([syncStudentsDb(), syncFinanceDb()]);
+  renderUsajili();
+  const bk = $("portalDynamicContent")?.querySelector(".subview-back-btn");
+  if (bk) bk.setAttribute("onclick", "renderTodProMain()");
+}
+
+/* 3. Taaluma, Class Teacher & Quality Assurer Registers + Fix Timetable Download */
+const _origTaalumaV5 = renderTaalumaPortal;
+renderTaalumaPortal = async function (toast) {
+  await _origTaalumaV5(toast);
+  if (taalumaSub === "home") {
+    const grid = $("portalDynamicContent")?.querySelector(".dashboard-grid");
+    if (grid && !$("tRegTile")) {
+      grid.insertAdjacentHTML("beforeend", `<div id="tRegTile" class="dash-tile" onclick="regBackMode='taaluma';syncRegistersDb().then(()=>renderTzRegisterView())"><span class="tile-badge">TZ Reg</span><div class="dash-tile-icon" style="background:#059669;">📒</div><h4>Class Registers</h4><p>Daftari la Mahudhurio</p></div>`);
+    }
+  }
+};
+
+const _origStaffSubV5 = renderStaffSubPage;
+renderStaffSubPage = async function (toast) {
+  await _origStaffSubV5(toast);
+  if (staffSubView && staffSubView.type === "class_teacher") {
+    await syncRegistersDb();
+    const mySup = classSupervisors.filter(c => c.staff_id === currentStaffObj?.id).map(c => c.class_level);
+    const slot = $("ctScoreEntrySlot");
+    if (mySup.length && slot && !$("ctTzRegBtn")) {
+      slot.insertAdjacentHTML("beforebegin", `<button id="ctTzRegBtn" class="btn-action" style="background:#059669;margin-top:10px;" onclick="regCls='${esc(mySup[0])}';regBackMode='ct';renderTzRegisterView();">📒 Jaza TZ Attendance Register (${esc(mySup.join(", "))})</button>`);
+    }
+    /* Fix Timetable Download via ID */
+    $("portalDynamicContent")?.querySelectorAll("button[onclick*='downloadDataUrl']").forEach(btn => {
+      const m = btn.getAttribute("onclick").match(/,'([^']+)'\)/);
+      if (m) {
+        const tt = schoolTimetables.find(t => t.file_name === m[1]);
+        if (tt) btn.setAttribute("onclick", `downloadTtById(${tt.id})`);
+      }
+    });
+  }
+  if (staffSubView && staffSubView.type === "dept" && staffSubView.name.toLowerCase().includes("quality assure")) {
+    const card = $("portalDynamicContent")?.querySelector(".subview-card");
+    if (card && !$("qaRegBtn")) {
+      card.querySelector(".subview-header")?.insertAdjacentHTML("afterend", `<button id="qaRegBtn" class="btn-action" style="background:#059669;margin-bottom:10px;" onclick="regBackMode='staff';syncRegistersDb().then(()=>renderTzRegisterView())">📒 Kagua Class Attendance Registers</button>`);
+    }
+  }
+};
+
+/* 4. Ruhusa za Waalimu Zikiwa Zimepangwa Kwa Majina Yao + Historia Zake */
+const _origMkuuAttV5 = renderMkuuStaffAtt;
+renderMkuuStaffAtt = async function (toast) {
+  await _origMkuuAttV5(toast);
+  if (mkuuAttTab === "perm") {
+    const box = $("portalDynamicContent")?.querySelector(".subview-card"); if (!box) return;
+    box.querySelectorAll(".tod-card, p").forEach(el => el.remove());
+    const byTeacher = {};
+    staffAttList.forEach(r => {
+      if (!byTeacher[r.staff_id]) byTeacher[r.staff_id] = { name: r.teacher_name, items: [] };
+      byTeacher[r.staff_id].items.push(r);
+    });
+    const keys = Object.keys(byTeacher);
+    if (!keys.length) { box.insertAdjacentHTML("beforeend", `<p style="font-size:.82rem;color:var(--m);">Hakuna maombi ya ruhusa bado.</p>`); return; }
+    const html = keys.map(sid => {
+      const grp = byTeacher[sid], pend = grp.items.filter(x => x.status === "Pending").length, open = expandedPermStaff === sid;
+      const hist = grp.items.map(r => `
+        <div style="border-top:1px dashed var(--b);padding-top:8px;margin-top:8px;">
+          <div style="display:flex;justify-content:space-between;"><b>${esc(r.record_date)}</b><span class="status-chip ${r.status==='Approved'?'chip-green':r.status==='Rejected'?'chip-red':'chip-yellow'}">${esc(r.status)}</span></div>
+          <div style="font-size:.78rem;margin:3px 0;">${esc(r.reason)}</div>
+          ${r.head_comment ? `<div style="font-size:.75rem;color:var(--a);">💬 Maoni: ${esc(r.head_comment)}</div>` : ""}
+          ${r.status === "Pending" ? `<textarea id="hc_${r.id}" class="form-textarea" rows="2" style="margin:6px 0;" placeholder="Maoni kwa mwalimu..."></textarea><div style="display:flex;gap:6px;"><button class="pill-btn teal-active" style="flex:1;" onclick="reviewPermWithComment(${r.id},'Approved')">✓ Idhinisha</button><button class="mini-del-btn" style="flex:1;" onclick="reviewPermWithComment(${r.id},'Rejected')">✗ Kataa</button></div>` : ""}
+        </div>`).join("");
+      return `
+        <div class="tod-card" style="border-left:4px solid ${pend ? 'var(--g)' : 'var(--s)'};">
+          <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;" onclick="expandedPermStaff=expandedPermStaff==='${esc(sid)}'?'':'${esc(sid)}';renderMkuuStaffAtt();">
+            <div><strong>👩‍🏫 ${esc(grp.name)}</strong><div style="font-size:.72rem;color:var(--m);">Jumla: ${grp.items.length} ${pend ? `• <b style="color:var(--d);">Pending: ${pend}</b>` : ''}</div></div>
+            <span class="pill-btn">${open ? '▲ Funga' : '▼ Fungua Historia'}</span>
+          </div>
+          ${open ? hist : ""}
+        </div>`;
+    }).join("");
+    box.insertAdjacentHTML("beforeend", html);
+  }
+};
+
+/* 5. Class Promotion (Form I->II->III->IV->Graduated) + Hide/Unhide Lists */
+function openClassPromotionModal() {
+  $("infoBadge").textContent = "Class Promotion"; $("infoTitle").textContent = "📈 Pandisha Madarasa (Mwaka Mpya)";
+  $("infoBody").innerHTML = `
+    <div class="info-box-item">Wanafunzi wa <b>Form IV</b> watawekwa hali ya <b>Graduated (Alumni)</b> bila kufutwa ili waendelee kupata Statement zao, kisha wengine watapanda darasa!</div>
+    <button class="btn-action" style="background:var(--a);margin-bottom:8px;" onclick="runClassPromotion('ALL')">🚀 Pandisha Madarasa Yote Kwa Pamoja</button>
+    <div class="two-col-row">
+      <button class="pill-btn" onclick="runClassPromotion('Form IV')">Form IV &rarr; Graduated</button>
+      <button class="pill-btn" onclick="runClassPromotion('Form III')">Form III &rarr; Form IV</button>
+      <button class="pill-btn" onclick="runClassPromotion('Form II')">Form II &rarr; Form III</button>
+      <button class="pill-btn" onclick="runClassPromotion('Form I')">Form I &rarr; Form II</button>
+    </div>`;
+  $("infoModal").classList.add("active");
+}
+
+async function runClassPromotion(which) {
+  if (!confirm(`Thibitisha kupandisha darasa (${which})?`)) return;
+  closeInfo();
+  const steps = which === "ALL" ? ["Form IV", "Form III", "Form II", "Form I"] : [which];
+  const nextMap = { "Form III": "Form IV", "Form II": "Form III", "Form I": "Form II" };
+  for (const fm of steps) {
+    if (db) {
+      if (fm === "Form IV") await db.from("students").update({ account_status: "Graduated" }).eq("form_level", "Form IV").eq("account_status", "Active");
+      else await db.from("students").update({ form_level: nextMap[fm] }).eq("form_level", fm).eq("account_status", "Active");
+    }
+  }
+  await addAuditLog("Class Promotion", `Madarasa yamepandishwa (${which})`, "Mwanzo wa mwaka mpya wa masomo");
+  await syncStudentsDb();
+  if (mkuuSub === "usajili") renderUsajili("🎉 Wanafunzi wamepandishwa darasa kikamilifu!");
+  else if (taalumaSub === "classes") renderTaalumaClasses("🎉 Wanafunzi wamepandishwa darasa!");
+}
+
+function addHideListToggle(listSelector, btnLabel) {
+  const card = $("portalDynamicContent")?.querySelector(".subview-card"); if (!card) return;
+  const items = card.querySelectorAll(listSelector);
+  if (items.length < 2 || card.querySelector(".hide-lst-btn")) return;
+  const wrap = document.createElement("div"); wrap.id = "collapsibleListWrap";
+  items[0].parentNode.insertBefore(wrap, items[0]);
+  items.forEach(el => wrap.appendChild(el));
+  wrap.insertAdjacentHTML("beforebegin", `<button type="button" class="pill-btn hide-lst-btn" style="width:100%;margin-bottom:8px;" onclick="const w=$('collapsibleListWrap');const h=w.style.display==='none';w.style.display=h?'block':'none';this.textContent=h?'👁️ Ficha ${btnLabel} (${items.length})':'👁️ Onyesha ${btnLabel} (${items.length})';">👁️ Ficha ${btnLabel} (${items.length})</button>`);
+}
+
+const _origUsajiliV5 = renderUsajili;
+renderUsajili = function (toast) {
+  _origUsajiliV5(toast);
+  const card = $("portalDynamicContent")?.querySelector(".subview-card");
+  if (card && !$("promoBtn")) {
+    card.querySelector(".filter-pills")?.insertAdjacentHTML("beforebegin", `<button id="promoBtn" type="button" class="pill-btn teal-active" style="width:100%;margin-bottom:8px;" onclick="openClassPromotionModal()">📈 Pandisha Madarasa (Promote Class)</button>`);
+  }
+  addHideListToggle(".tod-card", "Orodha ya Wanafunzi");
+};
+const _origWaalimuV5 = renderWaalimuModule;
+renderWaalimuModule = function (toast) { _origWaalimuV5(toast); addHideListToggle(".tod-card", "Orodha ya Waalimu"); };
+const _origUjumbeV5 = renderUjumbe;
+renderUjumbe = function (toast) { _origUjumbeV5(toast); addHideListToggle(".msg-log-item", "Jumbe Zilizotumwa"); };
+
+/* 6. Mzazi: Ripoti ya Kitaaluma ya Mtoto + NECTA Links (FTNA/CSEE) */
+const _origParentV5 = renderParentPortal;
+renderParentPortal = function () {
+  _origParentV5();
+  const nectas = academicExams.filter(e => e.exam_scope === "National");
+  if (nectas.length) {
+    $("portalDynamicContent").insertAdjacentHTML("beforeend", `
+      <div class="parent-notice-card" style="margin-top:10px;">
+        <h4>🇹🇿 Matokeo ya Taifa (NECTA - FTNA/CSEE)</h4>
+        ${nectas.map(n => `<div style="margin-top:6px;"><b>${esc(n.title)} (${n.exam_year}):</b> ${n.necta_link ? `<a href="${esc(n.necta_link)}" target="_blank">🔗 Fungua</a>` : ""} ${n.necta_file_data ? `<button class="pill-btn" onclick="downloadDataUrl('${n.necta_file_data}','${esc(n.necta_file_name)}')">⬇️ Pakua</button>` : ""}</div>`).join("")}
+      </div>`);
+  }
+};
+
+lookupParentStudent = async function (e) {
+  e.preventDefault();
+  await Promise.all([syncStudentsDb(), syncFinanceDb(), syncTaalumaBase()]);
+  const adm = $("parAdmInp").value.trim().toUpperCase(), ph9 = $("parPhInp").value.replace(/\D/g, "").slice(-9);
+  const st = studentList.find(s => (s.admissionNo || "").toUpperCase() === adm && (s.parentPhone || "").replace(/\D/g, "").slice(-9) === ph9);
+  if (!st) { $("parLookupErr").textContent = "Taarifa hazilingani!"; $("parLookupErr").style.display = "block"; return; }
+
+  const myExams = academicExams.filter(ex => ex.exam_scope === "Internal" && ex.class_level === st.form);
+  const repHtml = myExams.map(ex => `<div class="list-item-row"><b>${esc(ex.title)}</b><div style="display:flex;gap:4px;"><button class="pill-btn active" onclick="selectedResultExamId=${ex.id};exportSingleReportDoc('${esc(st.admissionNo)}','pdf')">📄 PDF</button><button class="pill-btn teal-active" onclick="selectedResultExamId=${ex.id};exportSingleReportDoc('${esc(st.admissionNo)}','word')">📝 Word</button></div></div>`).join("") || `<p style="font-size:.8rem;color:var(--m);">Hakuna ripoti ya mtihani iliyochapishwa bado.</p>`;
+
+  $("portalDynamicContent").innerHTML = `
+    <div class="subview-card">
+      <div class="subview-header"><h2 class="subview-title">👪 Taarifa za ${esc(st.name)}</h2><button class="subview-back-btn" onclick="renderParentPortal()">← Rudi</button></div>
+      <button class="btn-action" style="background:var(--g);margin-bottom:12px;" onclick="openStudentPaymentSheet('${esc(st.admissionNo)}','parent')">💳 Angalia Salio &amp; Payment Statement</button>
+      <p class="section-heading">📊 Ripoti za Kitaaluma za Mtoto (${esc(st.form)})</p>
+      ${repHtml}
+    </div>`;
+};
+
+syncRegistersDb();
