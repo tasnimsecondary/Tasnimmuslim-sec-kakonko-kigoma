@@ -485,3 +485,187 @@ lookupParentStudent = async function (e) {
 };
 
 syncRegistersDb();
+/* === PARENTS CONTROL (OPEN/CLOSE PAYMENT & ACADEMIC) + PUBLISH RESULTS === */
+const _origSyncSetPC = syncSettings;
+syncSettings = async function () {
+  await _origSyncSetPC();
+  if (!db) return;
+  try {
+    const { data } = await db.from("school_settings").select("parent_pay_open,parent_acad_open").eq("id", 1).single();
+    if (data) {
+      schoolSettings.parentPayOpen = data.parent_pay_open !== false;
+      schoolSettings.parentAcadOpen = data.parent_acad_open !== false;
+      save(K.set, schoolSettings);
+    }
+  } catch {}
+};
+
+const _origMkuuHomePC = renderMkuuHome;
+renderMkuuHome = function () {
+  _origMkuuHomePC();
+  const grid = $("portalDynamicContent")?.querySelector(".dashboard-grid");
+  if (grid && !$("parentsCtrlTile")) {
+    grid.insertAdjacentHTML("beforeend", `
+      <div id="parentsCtrlTile" class="dash-tile" onclick="openMkuuModule('parentsctrl')">
+        <span class="tile-badge">Control</span>
+        <div class="dash-tile-icon" style="background:#d97706;">👪</div>
+        <h4>Parents Control</h4>
+        <p>Open/Close Malipo &amp; Matokeo</p>
+      </div>`);
+  }
+};
+
+const _origOpenMkuuPC = openMkuuModule;
+openMkuuModule = async function (m) {
+  if (m === "parentsctrl") {
+    mkuuSub = m; $("portalHeroCard").style.display = "none";
+    await syncSettings(); renderParentsControlMod();
+    window.scrollTo({ top: 0, behavior: "smooth" }); return;
+  }
+  return _origOpenMkuuPC(m);
+};
+
+function renderParentsControlMod(toast) {
+  const payOn = schoolSettings.parentPayOpen !== false;
+  const acadOn = schoolSettings.parentAcadOpen !== false;
+  $("portalDynamicContent").innerHTML = `
+    <div class="subview-card">
+      <div class="subview-header"><h2 class="subview-title">👪 Parents Control</h2><button class="subview-back-btn" onclick="showLoader4s(()=>renderMkuuHome())">← Dashibodi</button></div>
+      ${toast ? `<div class="toast-msg">${esc(toast)}</div>` : ""}
+      <div class="tod-card" style="border-left:4px solid ${payOn ? 'var(--s)' : 'var(--d)'};">
+        <strong>💳 Payment Status (Malipo ya Wazazi)</strong>
+        <p style="font-size:.78rem;color:var(--m);margin:4px 0 8px;">Hali ya sasa: <b>${payOn ? '🟢 OPEN (Wazazi wanaona)' : '🔴 CLOSED (Imezimwa)'}</b></p>
+        <button class="btn-action" style="background:${payOn ? 'var(--d)' : 'var(--s)'};" onclick="toggleParentCtrl('pay',${!payOn})">${payOn ? '🔒 Close Payment Status' : '🔓 Open Payment Status'}</button>
+      </div>
+      <div class="tod-card" style="border-left:4px solid ${acadOn ? 'var(--s)' : 'var(--d)'};">
+        <strong>📊 Academic Status (Matokeo kwa Wazazi)</strong>
+        <p style="font-size:.78rem;color:var(--m);margin:4px 0 8px;">Hali ya sasa: <b>${acadOn ? '🟢 OPEN (Wazazi wanaona)' : '🔴 CLOSED (Imezimwa)'}</b></p>
+        <button class="btn-action" style="background:${acadOn ? 'var(--d)' : 'var(--s)'};" onclick="toggleParentCtrl('acad',${!acadOn})">${acadOn ? '🔒 Close Academic Status' : '🔓 Open Academic Status'}</button>
+      </div>
+    </div>`;
+}
+
+async function toggleParentCtrl(which, val) {
+  const col = which === "pay" ? "parent_pay_open" : "parent_acad_open";
+  if (which === "pay") schoolSettings.parentPayOpen = val; else schoolSettings.parentAcadOpen = val;
+  save(K.set, schoolSettings);
+  if (db) await db.from("school_settings").update({ [col]: val }).eq("id", 1);
+  renderParentsControlMod(`Imebadilishwa kuwa ${val ? 'OPEN' : 'CLOSED'}!`);
+}
+
+/* Mkuu: Publish Results (Not Published / Parents Only / Teachers Only / Both) ndani ya Taaluma -> Matokeo */
+const _origResPC = renderTaalumaResults;
+renderTaalumaResults = function (toast) {
+  _origResPC(toast);
+  if (role !== "mkuu") return;
+  const ex = academicExams.find(e => e.id === selectedResultExamId);
+  const card = $("portalDynamicContent")?.querySelector(".subview-card");
+  if (!ex || !card || card.textContent.includes("Hakuna mtihani")) return;
+  const cur = ex.publish_target || "none";
+  const pubBox = `
+    <div class="tod-card" style="border-left:4px solid var(--a);margin-bottom:10px;">
+      <strong style="font-size:.82rem;">📢 Publish Matokeo Haya (${esc(ex.title)}):</strong>
+      <div style="display:flex;gap:6px;margin-top:6px;">
+        <select id="pubTargetSel" class="form-select" style="margin:0;flex:1;">
+          <option value="none" ${cur==='none'?'selected':''}>🔒 Not Published (Mkuu &amp; Taaluma Tu)</option>
+          <option value="parents" ${cur==='parents'?'selected':''}>👪 Publish to Parents Only</option>
+          <option value="teachers" ${cur==='teachers'?'selected':''}>👩‍🏫 Publish to Teachers Only</option>
+          <option value="both" ${cur==='both'?'selected':''}>🌍 Publish to Both (Teachers &amp; Parents)</option>
+        </select>
+        <button class="pill-btn teal-active" onclick="saveExamPublishTarget(${ex.id})">Publish</button>
+      </div>
+    </div>`;
+  card.querySelector(".tab-row")?.insertAdjacentHTML("beforebegin", pubBox);
+};
+
+async function saveExamPublishTarget(examId) {
+  const val = $("pubTargetSel").value;
+  if (db) await db.from("academic_exams").update({ publish_target: val }).eq("id", examId);
+  await syncTaalumaBase();
+  renderTaalumaResults(`Matokeo yamewekwa: ${val.toUpperCase()}!`);
+}
+
+/* Mzazi: Onyesha Matokeo & Salio kulingana na Parents Control + Publish Status */
+const _origParentPC = renderParentPortal;
+renderParentPortal = function () {
+  _origParentPC();
+  const h3 = $("portalDynamicContent")?.querySelector("h3");
+  if (h3 && h3.textContent.includes("Angalia Salio")) h3.innerHTML = "📊💰 Angalia Matokeo &amp; Salio la Mtoto";
+  if (schoolSettings.parentAcadOpen === false) {
+    $("portalDynamicContent")?.querySelectorAll(".parent-notice-card").forEach(c => {
+      if (c.textContent.includes("NECTA")) c.innerHTML = `<h4>🇹🇿 Matokeo ya Taifa (NECTA)</h4><p>🔒 Huduma ya matokeo imefungwa kwa muda na uongozi wa shule.</p>`;
+    });
+  }
+};
+
+lookupParentStudent = async function (e) {
+  e.preventDefault();
+  await Promise.all([syncSettings(), syncStudentsDb(), syncFinanceDb(), syncTaalumaBase()]);
+  const adm = $("parAdmInp").value.trim().toUpperCase(), ph9 = $("parPhInp").value.replace(/\D/g, "").slice(-9);
+  const st = studentList.find(s => (s.admissionNo || "").toUpperCase() === adm && (s.parentPhone || "").replace(/\D/g, "").slice(-9) === ph9);
+  if (!st) { $("parLookupErr").textContent = "Taarifa hazilingani!"; $("parLookupErr").style.display = "block"; return; }
+
+  const payOpen = schoolSettings.parentPayOpen !== false;
+  const acadOpen = schoolSettings.parentAcadOpen !== false;
+  const payHtml = payOpen
+    ? `<button class="btn-action" style="background:var(--g);margin-bottom:12px;" onclick="openStudentPaymentSheet('${esc(st.admissionNo)}','parent')">💳 Angalia Salio &amp; Payment Statement</button>`
+    : `<div class="login-error" style="display:block;margin-bottom:12px;">🔒 Huduma ya kuona Payment Statement imefungwa kwa muda na shule.</div>`;
+
+  let acadHtml = "";
+  if (!acadOpen) {
+    acadHtml = `<div class="login-error" style="display:block;">🔒 Huduma ya kuona Matokeo ya Kitaaluma imefungwa kwa muda na shule.</div>`;
+  } else {
+    const pubExams = academicExams.filter(ex => ex.exam_scope === "Internal" && ex.class_level === st.form && (ex.publish_target === "parents" || ex.publish_target === "both"));
+    acadHtml = pubExams.map(ex => `
+      <div class="list-item-row" style="flex-wrap:wrap;">
+        <b>${esc(ex.title)}</b>
+        <div style="display:flex;gap:4px;margin-top:4px;">
+          <button class="pill-btn" style="background:#e0f2fe;color:var(--p);" onclick="viewParentReportInline(${ex.id},'${esc(st.admissionNo)}')">👁️ Tazama</button>
+          <button class="pill-btn active" onclick="selectedResultExamId=${ex.id};exportSingleReportDoc('${esc(st.admissionNo)}','pdf')">📄 PDF</button>
+          <button class="pill-btn teal-active" onclick="selectedResultExamId=${ex.id};exportSingleReportDoc('${esc(st.admissionNo)}','word')">📝 Word</button>
+        </div>
+      </div>`).join("") || `<p style="font-size:.8rem;color:var(--m);">Hakuna matokeo yaliyochapishwa kwa wazazi bado.</p>`;
+  }
+
+  $("portalDynamicContent").innerHTML = `
+    <div class="subview-card">
+      <div class="subview-header"><h2 class="subview-title">👪 ${esc(st.name)}</h2><button class="subview-back-btn" onclick="renderParentPortal()">← Rudi</button></div>
+      ${payHtml}
+      <p class="section-heading">📊 Ripoti za Kitaaluma (${esc(st.form)})</p>
+      ${acadHtml}
+    </div>`;
+};
+
+function viewParentReportInline(examId, admNo) {
+  selectedResultExamId = examId;
+  const bs = computeBroadsheet(examId); if (!bs) return;
+  const row = bs.rows.find(r => r.st.admissionNo === admNo); if (!row) return;
+  $("portalDynamicContent").innerHTML = `
+    <div class="subview-card">
+      <div class="subview-header"><h2 class="subview-title">📊 Ripoti ya Mtoto</h2><button class="subview-back-btn" onclick="renderParentPortal()">← Rudi</button></div>
+      <div style="display:flex;gap:6px;margin-bottom:10px;">
+        <button class="pill-btn active" onclick="exportSingleReportDoc('${esc(admNo)}','pdf')">📄 Pakua PDF</button>
+        <button class="pill-btn teal-active" onclick="exportSingleReportDoc('${esc(admNo)}','word')">📝 Pakua Word</button>
+      </div>
+      <div class="tod-card" style="background:#fff;overflow-x:auto;">${buildSingleReportHtml(bs, row)}</div>
+    </div>`;
+}
+
+/* Walimu: Waone Matokeo Yaliyochapishwa Kwao (Teachers Only / Both) Kwenye Class Teacher */
+const _origStaffSubPC = renderStaffSubPage;
+renderStaffSubPage = async function (toast) {
+  await _origStaffSubPC(toast);
+  if (staffSubView && staffSubView.type === "class_teacher") {
+    const pubEx = academicExams.filter(ex => ex.exam_scope === "Internal" && (ex.publish_target === "teachers" || ex.publish_target === "both"));
+    const card = $("portalDynamicContent")?.querySelector(".subview-card");
+    if (card && pubEx.length && !$("trPubResBox")) {
+      card.insertAdjacentHTML("beforeend", `
+        <div id="trPubResBox" style="margin-top:12px;">
+          <p class="section-heading">📊 Matokeo Yaliyochapishwa na Mkuu</p>
+          ${pubEx.map(ex => `<div class="list-item-row"><b>${esc(ex.title)} (${esc(ex.class_level)})</b><button class="pill-btn active" onclick="selectedResultExamId=${ex.id};renderTaalumaResults()">Tazama</button></div>`).join("")}
+        </div>`);
+    }
+  }
+};
+
+syncSettings();
