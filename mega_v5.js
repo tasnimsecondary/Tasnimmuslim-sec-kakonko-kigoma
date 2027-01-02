@@ -1025,3 +1025,319 @@ async function removeDeptLeader(id) {
   if (db) await db.from("department_leaders").delete().eq("id", id);
   await syncDeptLeaders(); renderMkuuDepartments("Ameondolewa kwenye idara!");
 }
+/* === STAFF HOD DISPLAY, TOD PROGRESS (GOOD/WARNING/BAD + REPEAT), NA PARENTS 3-STEP === */
+const _origStfPortalV6 = renderStaffPortal;
+renderStaffPortal = function () {
+  _origStfPortalV6();
+  if (!currentStaffObj || currentStaffObj.mustChangePass || currentStaffObj.pass === "1234" || staffSubView) return;
+  const myLds = deptLeaders.filter(d => d.staff_id === currentStaffObj.id);
+  const info = $("portalDynamicContent")?.querySelector(".info-box-item");
+  if (info && myLds.length) {
+    info.innerHTML += `<br><b>Uongozi wa Idara:</b> ${myLds.map(l => `${esc(l.department_name)} (<b>${esc(l.role_title)}</b>)`).join(", ")}`;
+  }
+  const grids = $("portalDynamicContent")?.querySelectorAll(".dashboard-grid");
+  const posGrid = grids && grids.length > 1 ? grids[1] : null;
+  if (posGrid && myLds.length) {
+    myLds.forEach(l => {
+      if (!Array.from(posGrid.querySelectorAll("h4")).some(h => h.textContent.toLowerCase() === l.department_name.toLowerCase())) {
+        posGrid.insertAdjacentHTML("beforeend", `<div class="dash-tile" onclick="staffSubView={type:'dept',name:'${esc(l.department_name)}'};renderStaffSubPage();"><span class="tile-badge">${esc(l.role_title)}</span><div class="dash-tile-icon" style="background:#7c3aed;">🏢</div><h4>${esc(l.department_name)}</h4><p>Fungua majukumu ya idara</p></div>`);
+      }
+    });
+  }
+};
+
+/* Second Master: Ongeza Ikama & Uongozi kwenye kadi yake */
+const _origTodV6 = renderTodProMain;
+renderTodProMain = function (toast) {
+  _origTodV6(toast);
+  if (role === "staff" && isSecondMaster()) {
+    const ext = $("secMExtras");
+    if (ext && !$("secIkamaBtn")) {
+      ext.insertAdjacentHTML("beforeend", `
+        <button id="secIkamaBtn" class="pill-btn active" onclick="renderIkamaView()">📄 Ikama</button>
+        <button class="pill-btn teal-active" onclick="syncDeptLeaders().then(()=>renderUongoziView())">🏛️ Uongozi</button>`);
+    }
+  }
+  /* Kwenye T.O.D Report: Progress (Good/Warning/Bad) + Repeat Select Days */
+  const isViewer = role === "mkuu" || (role === "staff" && isSecondMaster());
+  if (todProTab === "report" && todViewMode === "list") {
+    todProList.forEach(r => {
+      const btn = document.querySelector(`[onclick*="stampTodPro(${r.id})"]`);
+      if (btn && isViewer && !$(`prog_${r.id}`)) {
+        const pLbl = lang === "en" ? "Check the Progress:" : "Angalia Maendeleo:";
+        btn.insertAdjacentHTML("beforebegin", `
+          <div style="background:#f8fafc;padding:8px;border-radius:10px;border:1px solid var(--b);margin:6px 0;">
+            <label style="font-size:.74rem;font-weight:700;display:block;margin-bottom:4px;">${pLbl}</label>
+            <div class="two-col-row" style="margin-bottom:0;">
+              <select id="prog_${r.id}" class="form-select" style="margin:0;">
+                <option value="Good" ${r.progressStatus==='Good'?'selected':''}>😊 Good (Inaridhisha)</option>
+                <option value="Warning" ${r.progressStatus==='Warning'?'selected':''}>⚠️ Warning (Onyo)</option>
+                <option value="Bad" ${r.progressStatus==='Bad'?'selected':''}>😟 Bad (Mbaya)</option>
+              </select>
+              <select id="rep_${r.id}" class="form-select" style="margin:0;">
+                <option value="0">Repeat: Hakuna</option>
+                ${[1,2,3,4,5,7].map(d=>`<option value="${d}" ${Number(r.repeatDays)===d?'selected':''}>Repeat: Siku ${d}</option>`).join("")}
+              </select>
+            </div>
+          </div>`);
+      }
+      const card = document.querySelector(`[onclick*="exportTodProDoc(${r.id}"]`)?.closest(".tod-card");
+      if (card && r.stamped && !card.querySelector(".prog-tag")) {
+        const pIco = r.progressStatus === "Bad" ? "😟 Bad" : r.progressStatus === "Warning" ? "⚠️ Warning" : "😊 Good";
+        const pCls = r.progressStatus === "Bad" ? "chip-red" : r.progressStatus === "Warning" ? "chip-yellow" : "chip-green";
+        card.querySelector("strong")?.insertAdjacentHTML("afterend", ` <span class="status-chip prog-tag ${pCls}">${pIco}${r.repeatDays > 0 ? ` • Repeat ${r.repeatDays}d` : ''}</span>`);
+      }
+    });
+  }
+};
+
+const _origSyncTodV6 = syncTodProDb;
+syncTodProDb = async function () {
+  await _origSyncTodV6();
+  if (!db) return;
+  try {
+    const { data } = await db.from("tod_pro_reports").select("id,progress_status,repeat_days,staff_id");
+    if (data) data.forEach(d => {
+      const r = todProList.find(x => x.id === d.id);
+      if (r) { r.progressStatus = d.progress_status || "Good"; r.repeatDays = Number(d.repeat_days || 0); r.staffId = d.staff_id || ""; }
+    });
+  } catch {}
+};
+
+const _origStampV6 = stampTodPro;
+stampTodPro = async function (id) {
+  const prog = $(`prog_${id}`)?.value || "Good", rep = parseInt($(`rep_${id}`)?.value || 0);
+  const rObj = todProList.find(x => x.id === id);
+  if (db) {
+    await db.from("tod_pro_reports").update({ progress_status: prog, repeat_days: rep }).eq("id", id);
+    if (rep > 0 && rObj?.staffId) {
+      const until = new Date(Date.now() + rep * 86400000).toISOString().slice(0, 10);
+      schoolSettings.currentTodId = rObj.staffId; schoolSettings.todRepeatUntil = until;
+      await db.from("school_settings").update({ current_tod_id: rObj.staffId, tod_repeat_until: until }).eq("id", 1);
+    }
+  }
+  await _origStampV6(id);
+};
+
+/* 3. Parents Portal: Link Kwanza -> Chagua Darasa -> ADM & Simu */
+let parentNavStep = "home", parentSelClass = "Form I";
+const _origParentV6 = renderParentPortal;
+renderParentPortal = function () {
+  _origParentV6();
+  const box = $("portalDynamicContent"); if (!box) return;
+  const subCard = box.querySelector(".subview-card");
+  if (!subCard) return;
+
+  if (parentNavStep === "home") {
+    subCard.innerHTML = `
+      <h3 style="font-size:.96rem;color:var(--p);margin-bottom:6px;">📊💰 Maendeleo ya Mtoto</h3>
+      <button class="btn-action" style="background:var(--a);" onclick="parentNavStep='class';renderParentPortal();">👉 Tazama maendeleo ya kitaaluma na malipo</button>`;
+  } else if (parentNavStep === "class") {
+    subCard.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><b>Chagua Darasa la Mtoto:</b><button class="pill-btn" onclick="parentNavStep='home';renderParentPortal();">← Rudi</button></div>
+      <div class="two-col-row">
+        ${["Form I","Form II","Form III","Form IV"].map(f=>`<button class="btn-action" style="background:var(--p);" onclick="parentSelClass='${f}';parentNavStep='auth';renderParentPortal();">${f}</button>`).join("")}
+      </div>
+      <button class="btn-action" style="background:#64748b;" onclick="parentSelClass='Graduated';parentNavStep='auth';renderParentPortal();">🎓 Graduated (Alumni)</button>`;
+  } else {
+    subCard.insertAdjacentHTML("afterbegin", `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><span class="status-chip chip-blue">Darasa: ${esc(parentSelClass)}</span><button class="pill-btn" onclick="parentNavStep='class';renderParentPortal();">← Badili Darasa</button></div>`);
+  }
+};
+
+const _origLookupParV6 = lookupParentStudent;
+lookupParentStudent = async function (e) {
+  e.preventDefault();
+  await Promise.all([syncSettings(), syncStudentsDb(), syncFinanceDb(), syncTaalumaBase()]);
+  const adm = $("parAdmInp").value.trim().toUpperCase(), ph9 = $("parPhInp").value.replace(/\D/g, "").slice(-9);
+  const st = studentList.find(s => {
+    const matchCls = parentSelClass === "Graduated" ? (s.accountStatus === "Graduated") : (s.form === parentSelClass && s.accountStatus !== "Graduated");
+    return matchCls && (s.admissionNo || "").toUpperCase() === adm && (s.parentPhone || "").replace(/\D/g, "").slice(-9) === ph9;
+  });
+  if (!st) { $("parLookupErr").textContent = `Mwanafunzi hajapatikana katika ${parentSelClass}! Hakikisha Darasa, Admission No na Simu.`; $("parLookupErr").style.display = "block"; return; }
+  return _origLookupParV6(e);
+};
+/* === FILTER KWA MWALIMU/DARASA, REGISTER SUBJECT, DASH (-)=ABS & SUBMIT MATOKEO KWA MKUU === */
+let assignViewMode = "teacher", assignPickStf = "", assignPickCls = "Form I";
+
+function renderCompactAssignHtml(canReview) {
+  const teachers = staffList.filter(s => s.staffType === "STF" && (s.accountStatus || "Active") === "Active");
+  if (!assignPickStf && teachers.length) assignPickStf = teachers[0].id;
+  const list = assignViewMode === "teacher"
+    ? subjectAssignments.filter(a => a.staff_id === assignPickStf)
+    : subjectAssignments.filter(a => a.class_level === assignPickCls);
+
+  const selHtml = assignViewMode === "teacher"
+    ? `<select class="form-select" onchange="assignPickStf=this.value;${canReview?'renderMkuuTaalumaAdmin':'renderTaalumaTeachers'}();">${teachers.map(t=>`<option value="${esc(t.id)}" ${t.id===assignPickStf?'selected':''}>${esc(t.name)} (${esc(t.id)})</option>`).join("")}</select>`
+    : `<div class="filter-pills">${["Form I","Form II","Form III","Form IV"].map(c=>`<button class="pill-btn ${assignPickCls===c?'active':''}" onclick="assignPickCls='${c}';${canReview?'renderMkuuTaalumaAdmin':'renderTaalumaTeachers'}();">${c}</button>`).join("")}</div>`;
+
+  const rows = list.map(a => `
+    <div class="list-item-row">
+      <div><b>${assignViewMode==='teacher' ? esc(a.subject_name) : esc(a.teacher_name)}</b><div style="font-size:.73rem;color:var(--m);">${assignViewMode==='teacher' ? esc(a.class_level) : esc(a.subject_name)}</div></div>
+      <div style="display:flex;gap:4px;align-items:center;">
+        <span class="status-chip ${a.status==='Approved'?'chip-green':a.status==='Rejected'?'chip-red':'chip-yellow'}">${esc(a.status)}</span>
+        ${canReview && a.status==='Pending' ? `<button class="pill-btn teal-active" onclick="reviewSubjAssign(${a.id},'Approved')">✓</button><button class="mini-del-btn" onclick="reviewSubjAssign(${a.id},'Rejected')">✗</button>` : (!canReview ? `<button class="mini-del-btn" onclick="delSubjAssign(${a.id})">✕</button>` : '')}
+      </div>
+    </div>`).join("") || `<p style="font-size:.8rem;color:var(--m);">Hakuna somo lililopangiwa hapa.</p>`;
+
+  return `
+    <div class="tab-row"><button class="tab-btn ${assignViewMode==='teacher'?'active':''}" onclick="assignViewMode='teacher';${canReview?'renderMkuuTaalumaAdmin':'renderTaalumaTeachers'}();">👩‍🏫 Kwa Jina la Mwalimu</button><button class="tab-btn ${assignViewMode==='class'?'active':''}" onclick="assignViewMode='class';${canReview?'renderMkuuTaalumaAdmin':'renderTaalumaTeachers'}();">🏫 Kwa Darasa</button></div>
+    ${selHtml}${rows}`;
+}
+
+const _origTTeachV6 = renderTaalumaTeachers;
+renderTaalumaTeachers = function (toast) {
+  _origTTeachV6(toast);
+  const box = $("portalDynamicContent")?.querySelector(".subview-card"); if (!box) return;
+  box.querySelectorAll(".list-item-row").forEach(el => { if (el.querySelector(".status-chip")) el.remove(); });
+  const hd = Array.from(box.querySelectorAll("p.section-heading")).find(p => p.textContent.includes("Yaliyopangiwa"));
+  if (hd) hd.insertAdjacentHTML("afterend", renderCompactAssignHtml(false));
+};
+
+const _origMkuuTalV6 = renderMkuuTaalumaAdmin;
+renderMkuuTaalumaAdmin = function (toast) {
+  _origMkuuTalV6(toast);
+  if (mkuuTaalumaTab === "assign") {
+    const box = $("portalDynamicContent")?.querySelector(".subview-card"); if (!box) return;
+    box.querySelectorAll(".tod-card, p").forEach(el => el.remove());
+    box.insertAdjacentHTML("beforeend", renderCompactAssignHtml(true));
+  }
+};
+
+/* Register Subject kwa Kila Mwanafunzi + Core 7 Bulk */
+const CORE_7 = ["Civics", "Kiswahili", "Mathematics", "Biology", "Geography", "English Language", "History"];
+const _origTClsV6 = renderTaalumaClasses;
+renderTaalumaClasses = function (toast) {
+  _origTClsV6(toast);
+  const card = $("portalDynamicContent")?.querySelector(".subview-card"); if (!card) return;
+  card.querySelector(".info-box-item")?.insertAdjacentHTML("afterend", `<button class="pill-btn teal-active" style="width:100%;margin-bottom:8px;" onclick="bulkRegisterCore7()">✅ Weka Masomo 7 ya Msingi (Core) Kwa ${esc(tClassFilter)} Wote</button>`);
+  card.querySelectorAll(".list-item-row").forEach(rw => {
+    const btn = rw.querySelector("button[onclick*='viewStudentAcademicRec']");
+    if (btn) {
+      const m = btn.getAttribute("onclick").match(/'([^']+)'/);
+      if (m) btn.insertAdjacentHTML("beforebegin", `<button class="pill-btn teal-active" style="padding:4px 8px;font-size:.7rem;margin-right:4px;" onclick="openRegSubjModal('${esc(m[1])}')">📚 Register Subject</button>`);
+    }
+  });
+};
+
+function openRegSubjModal(adm) {
+  const st = studentList.find(s => s.admissionNo === adm); if (!st) return;
+  const cur = Array.isArray(st.regSubjects) ? st.regSubjects : [];
+  $("infoBadge").textContent = "Register Subject"; $("infoTitle").textContent = `${st.name} (${st.form})`;
+  $("infoBody").innerHTML = `
+    <p style="font-size:.78rem;color:var(--m);margin-bottom:8px;">Tiki masomo atakayosoma mwanafunzi huyu:</p>
+    <div class="two-col-row">${ACADEMIC_SUBJECTS.map(sb => `<label style="display:flex;align-items:center;gap:5px;font-size:.72rem;background:#f8fafc;padding:5px;border:1px solid var(--b);border-radius:6px;"><input type="checkbox" class="rs-chk" value="${esc(sb)}" ${cur.includes(sb) ? "checked" : ""} /> <span>${esc(sb)}</span></label>`).join("")}</div>
+    <button class="btn-action" style="background:var(--a);" onclick="saveStudentRegSubjects('${esc(adm)}')">💾 Hifadhi Masomo</button>`;
+  $("infoModal").classList.add("active");
+}
+
+async function saveStudentRegSubjects(adm) {
+  const subs = Array.from(document.querySelectorAll(".rs-chk:checked")).map(c => c.value);
+  if (db) await db.from("students").update({ registered_subjects: subs }).eq("admission_no", adm);
+  await syncStudentsDb(); closeInfo(); renderTaalumaClasses(`Masomo (${subs.length}) yamesajiliwa kwa ${adm}!`);
+}
+
+async function bulkRegisterCore7() {
+  if (!confirm(`Weka masomo 7 ya msingi kwa wanafunzi wote wa ${tClassFilter}?`)) return;
+  if (db) await db.from("students").update({ registered_subjects: CORE_7 }).eq("form_level", tClassFilter).eq("account_status", "Active");
+  await syncStudentsDb(); renderTaalumaClasses(`Masomo 7 ya msingi yamewekwa kwa ${tClassFilter}!`);
+}
+
+/* Score Sheet: Chuja Waliosajiliwa Tu + Ruhusu '-' (Dash = ABS) */
+function getStdsForSubject(cls, subName) {
+  const act = studentList.filter(s => s.form === cls && (s.accountStatus || "Active") === "Active").sort((a, b) => a.name.localeCompare(b.name));
+  const anyRegistered = act.some(s => Array.isArray(s.regSubjects) && s.regSubjects.length > 0);
+  return anyRegistered ? act.filter(s => Array.isArray(s.regSubjects) && s.regSubjects.includes(subName)) : act;
+}
+
+renderTeacherScoreSheetForm = function (slot, toast) {
+  const { examId, classLevel, subjectName } = activeTeacherSheet;
+  const ex = academicExams.find(x => x.id === examId), sh = examScoresList.find(s => s.exam_id === examId && s.subject_name === subjectName);
+  const savedMap = sh?.scores_json || {}, stds = getStdsForSubject(classLevel, subjectName), locked = sh && sh.sheet_status === "Confirmed";
+  const rows = stds.map((st, i) => `<tr><td>${esc(st.admissionNo || i + 1)}</td><td style="text-align:left;font-weight:700;">${esc(st.name.toUpperCase())}</td><td>${sexLetter(st.gender)}</td><td><input data-adm="${esc(st.admissionNo)}" class="sc-inp" value="${esc(savedMap[st.admissionNo] ?? '')}" ${locked ? 'disabled' : ''} placeholder="0-100 / -" style="width:68px;padding:4px;text-align:center;" /></td></tr>`).join("");
+  slot.innerHTML = `<div style="background:#f8fafc;border:1px solid var(--b);border-radius:14px;padding:12px;margin-top:10px;"><div style="display:flex;justify-content:space-between;margin-bottom:8px;"><button class="pill-btn" onclick="activeTeacherSheet=null;renderStaffSubPage();">← Rudi</button><div style="display:flex;gap:5px;"><button class="pill-btn active" onclick="exportScoreSheetDoc(${examId},'${esc(subjectName)}','pdf')">📄 PDF</button><button class="pill-btn teal-active" onclick="exportScoreSheetDoc(${examId},'${esc(subjectName)}','word')">📝 Word</button></div></div>${toast ? `<div class="toast-msg">${esc(toast)}</div>` : ""}<div style="text-align:center;font-size:.75rem;margin-bottom:8px;"><b>TASNIM MUSLIM SEC • ${esc(classLevel)} • ${esc(subjectName)}</b><br><small>Andika 0–100 au <b>-</b> kwa asiyefanya (ABS)</small></div><div class="table-scroll"><table class="data-table" border="1" style="text-align:center;"><thead><tr><th>C/NO</th><th style="text-align:left;">STUDENT NAME</th><th>SEX</th><th>SCORE</th></tr></thead><tbody>${rows || '<tr><td colspan="4">Hakuna waliosajiliwa somo hili.</td></tr>'}</tbody></table></div>${!locked ? `<div class="two-col-row" style="margin-top:10px;margin-bottom:0;"><button class="btn-action" style="background:var(--p);" onclick="saveTeacherScores('Draft')">💾 Save Draft</button><button class="btn-action" style="background:var(--a);" onclick="saveTeacherScores('Submitted')">📤 Submit Kwa Mtaaluma</button></div>` : `<div class="toast-msg" style="margin-top:8px;">✅ Confirmed na Mtaaluma.</div>`}</div>`;
+};
+
+saveTeacherScores = async function (status) {
+  const { examId, classLevel, subjectName } = activeTeacherSheet, map = {}; let errMsg = "";
+  document.querySelectorAll(".sc-inp").forEach(inp => {
+    const raw = inp.value.trim().toUpperCase();
+    if (raw !== "") {
+      if (raw !== "-" && raw !== "X" && (isNaN(Number(raw)) || Number(raw) < 0 || Number(raw) > 100)) errMsg = "Alama lazima ziwe 0–100 au '-' (ABS)!";
+      map[inp.getAttribute("data-adm")] = raw;
+    }
+  });
+  if (errMsg) { alert(errMsg); return; }
+  if (db) { await db.from("exam_scores").upsert([{ exam_id: examId, class_level: classLevel, subject_name: subjectName, staff_id: currentStaffObj.id, teacher_name: currentStaffObj.name, scores_json: map, sheet_status: status }], { onConflict: "exam_id,subject_name" }); await syncTaalumaBase(); }
+  renderStaffSubPage(status === "Draft" ? "💾 Draft imehifadhiwa!" : "📤 Score Sheet imetumwa!");
+};
+
+/* Broadsheet & Individual Report: Hesabu kwa Masomo Aliyosajiliwa + '-' = ABS + Compile & Submit kwa Mkuu */
+computeBroadsheet = function (examId) {
+  const ex = academicExams.find(e => e.id === examId); if (!ex) return null;
+  const subs = ex.subjects_json || [], stds = studentList.filter(s => s.form === ex.class_level && (s.accountStatus || "Active") === "Active").sort((a, b) => a.name.localeCompare(b.name));
+  const anyReg = stds.some(s => Array.isArray(s.regSubjects) && s.regSubjects.length > 0);
+  const rows = stds.map(st => {
+    const stReg = (anyReg && Array.isArray(st.regSubjects) && st.regSubjects.length) ? subs.filter(sb => st.regSubjects.includes(sb)) : subs;
+    const scores = {}; let total = 0, satCount = 0; const ptsList = [];
+    subs.forEach(sb => {
+      if (!stReg.includes(sb)) { scores[sb] = { raw: null, grade: "-", disp: "-", reg: false }; return; }
+      const sh = examScoresList.find(s => s.exam_id === ex.id && s.subject_name === sb);
+      const raw = sh?.scores_json?.[st.admissionNo];
+      if (raw !== undefined && raw !== "" && raw !== "-" && String(raw).toUpperCase() !== "X") {
+        const num = Number(raw), gr = calcGrade(num);
+        scores[sb] = { raw: num, grade: gr, disp: `${num} ${gr}`, reg: true };
+        total += num; satCount++; ptsList.push(gradePt(gr));
+      } else {
+        scores[sb] = { raw: null, grade: "ABS", disp: "ABS", reg: true };
+      }
+    });
+    const regCount = stReg.length || subs.length;
+    const avg = (regCount > 0 && satCount > 0) ? (total / regCount) : 0;
+    ptsList.sort((a, b) => a - b);
+    let pts = 0, div = "ABS";
+    if (satCount > 0) {
+      if (satCount < 7) { div = "INC"; pts = ptsList.reduce((a, b) => a + b, 0); }
+      else { pts = ptsList.slice(0, 7).reduce((a, b) => a + b, 0); div = pts <= 17 ? "I" : pts <= 21 ? "II" : pts <= 25 ? "III" : pts <= 33 ? "IV" : "0"; }
+    }
+    return { st, regCount, stSubs: stReg, sex: sexLetter(st.gender), scores, total, satCount, avg, pts, div, pos: "-" };
+  });
+  const satRows = rows.filter(r => r.satCount > 0).sort((a, b) => b.avg - a.avg);
+  satRows.forEach((r, i) => { r.pos = (i > 0 && Math.abs(r.avg - satRows[i - 1].avg) < 0.001) ? satRows[i - 1].pos : (i + 1); });
+  const subStats = {};
+  subs.forEach(sb => { let sum = 0, cnt = 0; const dist = { A:0,B:0,C:0,D:0,F:0,SUM:0 }; rows.forEach(r => { const sc = r.scores[sb]; if (sc.raw !== null) { sum += sc.raw; cnt++; dist[sc.grade]++; dist.SUM++; } }); const a = cnt > 0 ? sum / cnt : 0; subStats[sb] = { avg: a, grade: cnt > 0 ? calcGrade(a) : "-", pos: "-", dist }; });
+  Object.keys(subStats).filter(sb => subStats[sb].dist.SUM > 0).sort((a, b) => subStats[b].avg - subStats[a].avg).forEach((sb, i) => { subStats[sb].pos = i + 1; });
+  const classAvg = satRows.length ? (satRows.reduce((s, r) => s + r.avg, 0) / satRows.length) : 0;
+  const perf = {}; ["I","II","III","IV","0","INC","ABS"].forEach(d => { perf[d] = { F:0,M:0,T:0 }; });
+  rows.forEach(r => { perf[r.div][r.sex]++; perf[r.div].T++; });
+  const passed = { F: perf.I.F+perf.II.F+perf.III.F+perf.IV.F, M: perf.I.M+perf.II.M+perf.III.M+perf.IV.M }; passed.T = passed.F + passed.M;
+  const failed = { F: perf["0"].F, M: perf["0"].M, T: perf["0"].T };
+  return { ex, subs, rows, satCountTotal: rows.length - perf.ABS.T, subStats, classAvg, perf, passed, failed };
+};
+
+const _origResGateV6 = renderTaalumaResults;
+renderTaalumaResults = function (toast) {
+  if (role === "mkuu") {
+    const savedEx = academicExams;
+    academicExams = savedEx.filter(e => e.exam_scope !== "Internal" || e.submitted_to_head);
+    _origResGateV6(toast);
+    academicExams = savedEx; return;
+  }
+  _origResGateV6(toast);
+  const ex = academicExams.find(e => e.id === selectedResultExamId);
+  const card = $("portalDynamicContent")?.querySelector(".subview-card");
+  if (ex && card && role === "staff") {
+    card.querySelector(".tab-row")?.insertAdjacentHTML("beforebegin", `
+      <div style="margin-bottom:8px;">
+        <button class="btn-action" style="background:${ex.submitted_to_head ? 'var(--s)' : 'var(--p)'};" onclick="submitCompiledToHead(${ex.id})">
+          ${ex.submitted_to_head ? '✅ Yameshawasilishwa kwa Mkuu (Submitted)' : '📤 Compile &amp; Submit Results to Headmaster'}
+        </button>
+      </div>`);
+  }
+};
+
+async function submitCompiledToHead(examId) {
+  if (db) await db.from("academic_exams").update({ submitted_to_head: true }).eq("id", examId);
+  await syncTaalumaBase(); renderTaalumaResults("Matokeo yamekusanywa na kuwasilishwa kwa Mkuu wa Shule!");
+}
+
+syncDeptLeaders(); syncTaalumaBase(); syncStudentsDb(); syncSettings();
