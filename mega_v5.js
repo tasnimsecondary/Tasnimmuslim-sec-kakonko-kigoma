@@ -669,3 +669,359 @@ renderStaffSubPage = async function (toast) {
 };
 
 syncSettings();
+/* === ROUND 6 (NDANI YA MEGA_V5): IKAMA, UONGOZI WA SHULE, HOD, TOD PROGRESS, REGISTER SUBJECT & PARENTS === */
+let deptLeaders = [], ikamaFilter = "Both", deptAssignBack = "mkuu";
+
+const OFFICIAL_17_POS = [
+  "Makamu mkuu wa shule", "Taaluma", "Afisa mitihani", "Nidhamu", "Mhasibu",
+  "Afya", "Mazingira na vifaa", "Chakula", "Malezi, ushauri na unasihi",
+  "Michezo na burudani", "Usimamizi wa lugha (English)", "Usimamizi wa lugha (French)",
+  "Usimamizi wa lugha (Arabic)", "Patrons", "Matrons", "Ulinzi na usalama",
+  "Mwalimu wa Kawaida / Darasa"
+];
+OFFICIAL_17_POS.forEach(p => { if (!POSITIONS_LIST.includes(p)) POSITIONS_LIST.unshift(p); });
+if (!NS_POSITIONS.includes("Ulinzi na usalama")) NS_POSITIONS.push("Ulinzi na usalama", "Mhasibu", "Chakula");
+
+/* Utambuzi wa vyeo vya zamani na vipya (Accountant = Mhasibu, n.k.) */
+isSecondMaster = function () {
+  const p = (currentStaffObj?.position || "").toLowerCase();
+  return p.includes("makamu mkuu wa shule") || p.includes("second master");
+};
+const _origSubB_v6 = renderStaffSubPage;
+renderStaffSubPage = async function (toast) {
+  if (staffSubView && staffSubView.type === "dept") {
+    const dn = staffSubView.name.toLowerCase();
+    if (dn === "mhasibu") { renderAccountMod(toast); return; }
+    if (dn === "taaluma") { taalumaSub = "home"; await renderTaalumaPortal(toast); return; }
+    if (dn.includes("makamu mkuu")) { await syncStudentsDb(); await syncTodProDb(); renderTodProMain(toast); return; }
+  }
+  return _origSubB_v6(toast);
+};
+
+async function syncDeptLeaders() {
+  if (!db) return;
+  try { const { data, error } = await db.from("department_leaders").select("*").order("id", { ascending: true }); if (!error && data) deptLeaders = data; } catch {}
+}
+
+const _origSyncSetV6 = syncSettings;
+syncSettings = async function () {
+  await _origSyncSetV6();
+  if (!db) return;
+  try {
+    const { data } = await db.from("school_settings").select("head_full_name,head_education,head_phone,tod_repeat_until").eq("id", 1).single();
+    if (data) {
+      schoolSettings.headFullName = data.head_full_name || "";
+      schoolSettings.headEducation = data.head_education || "Bachelor Degree";
+      schoolSettings.headPhone = data.head_phone || "";
+      schoolSettings.todRepeatUntil = data.tod_repeat_until || "";
+      save(K.set, schoolSettings);
+    }
+  } catch {}
+};
+
+const _origSyncStdV6 = syncStudentsDb;
+syncStudentsDb = async function () {
+  await _origSyncStdV6();
+  if (!db) return;
+  try {
+    const { data } = await db.from("students").select("admission_no,registered_subjects");
+    if (data) data.forEach(r => { const s = studentList.find(x => x.admissionNo === r.admission_no); if (s) s.regSubjects = Array.isArray(r.registered_subjects) ? r.registered_subjects : []; });
+    save(K.std, studentList);
+  } catch {}
+};
+
+const _origSyncTalV6 = syncTaalumaBase;
+syncTaalumaBase = async function () {
+  await _origSyncTalV6();
+  if (!db) return;
+  try {
+    const { data } = await db.from("academic_exams").select("id,submitted_to_head");
+    if (data) data.forEach(d => { const e = academicExams.find(x => x.id === d.id); if (e) e.submitted_to_head = Boolean(d.submitted_to_head); });
+  } catch {}
+};
+
+/* My Profile (Mkuu): Taarifa za Mkuu wa Shule kwa ajili ya Ikama & Uongozi */
+const _origMyProfV6 = renderMyProfileMod;
+renderMyProfileMod = function (toast) {
+  _origMyProfV6(toast);
+  const card = $("portalDynamicContent")?.querySelector(".subview-card");
+  if (!card) return;
+  const edus = ["Certificate", "Diploma", "Bachelor Degree", "Masters", "Doctor of Philosophy (PhD)"];
+  const eduOpts = edus.map(e => `<option value="${e}" ${schoolSettings.headEducation === e ? 'selected' : ''}>${e}</option>`).join("");
+  const posLbl = lang === "en" ? "HEAD MASTER" : "MKUU WA SHULE";
+  card.insertAdjacentHTML("beforeend", `
+    <form onsubmit="saveHeadIkamaProf(event)" style="background:#f8fafc;padding:12px;border-radius:14px;border:1px solid var(--b);margin-top:12px;">
+      <strong style="color:var(--p);display:block;margin-bottom:8px;">🛡️ Taarifa Binafsi za Mkuu (Kwa Ikama &amp; Uongozi)</strong>
+      <input id="hmFullName" class="form-input" value="${esc(schoolSettings.headFullName || '')}" placeholder="Jina Kamili la Mkuu wa Shule" required />
+      <div class="two-col-row">
+        <select id="hmEdu" class="form-select" style="margin:0;">${eduOpts}</select>
+        <input id="hmPh" class="form-input" style="margin:0;" value="${esc(schoolSettings.headPhone || schoolSettings.phone || '')}" placeholder="Simu (07...)" required />
+      </div>
+      <div class="info-box-item" style="margin-top:8px;">Cheo / Position: <b>${posLbl}</b></div>
+      <button class="btn-action" style="background:var(--a);">💾 Hifadhi Taarifa za Mkuu</button>
+    </form>`);
+};
+
+async function saveHeadIkamaProf(e) {
+  e.preventDefault();
+  schoolSettings.headFullName = $("hmFullName").value.trim();
+  schoolSettings.headEducation = $("hmEdu").value;
+  schoolSettings.headPhone = $("hmPh").value.trim();
+  save(K.set, schoolSettings);
+  if (db) await db.from("school_settings").update({ head_full_name: schoolSettings.headFullName, head_education: schoolSettings.headEducation, head_phone: schoolSettings.headPhone }).eq("id", 1);
+  renderMyProfileMod("Taarifa binafsi za Mkuu zimehifadhiwa!");
+}
+
+/* Ongeza chaguo la "D la Saba" kwenye Usajili wa Staff + Vitufe vya Ikama & Uongozi */
+const _origWaalimuV6 = renderWaalimuModule;
+renderWaalimuModule = function (toast) {
+  _origWaalimuV6(toast);
+  const eduSel = $("stfEdu");
+  if (eduSel && !Array.from(eduSel.options).some(o => o.value === "D la Saba")) {
+    const ed = editingStaffId ? staffList.find(s => s.id === editingStaffId) : null;
+    eduSel.insertAdjacentHTML("afterbegin", `<option value="D la Saba" ${ed && ed.educationLevel === 'D la Saba' ? 'selected' : ''}>D la Saba</option>`);
+  }
+  const hdr = $("portalDynamicContent")?.querySelector(".subview-header");
+  if (hdr && !$("ikamaOpenBtn")) {
+    hdr.insertAdjacentHTML("afterend", `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        <button id="ikamaOpenBtn" class="pill-btn active" onclick="renderIkamaView()">📄 Generate Ikama ya Waalimu</button>
+        <button class="pill-btn teal-active" onclick="syncDeptLeaders().then(()=>renderUongoziView())">🏛️ Uongozi wa Shule</button>
+      </div>`);
+  }
+};
+
+function fmtTzPhoneDisp(raw) {
+  const d = String(raw || "").replace(/\D/g, "");
+  const loc = d.startsWith("255") ? "0" + d.slice(3) : (d.length === 9 ? "0" + d : d);
+  return loc.length === 10 ? `${loc.slice(0, 4)} ${loc.slice(4, 7)} ${loc.slice(7)}` : (raw || "-");
+}
+
+function mapEduOfficialSw(lv) {
+  return { "Doctor of Philosophy (PhD)": "SHAHADA YA UZAMIVU (PhD)", "Masters": "SHAHADA YA UZAMILI (MASTERS)", "Bachelor Degree": "SHAHADA", "Diploma": "STASHAHADA", "Certificate": "CHETI", "D la Saba": "D LA SABA" }[lv] || (lv ? lv.toUpperCase() : "-");
+}
+
+function renderIkamaView() {
+  const yr = new Date().getFullYear();
+  const incHead = ikamaFilter !== "NS";
+  const filteredStf = staffList.filter(s => (s.accountStatus || "Active") === "Active" && (ikamaFilter === "Both" || s.staffType === ikamaFilter));
+  const list = [];
+  if (incHead) list.push({ name: schoolSettings.headFullName || "MKUU WA SHULE", edu: mapEduOfficialSw(schoolSettings.headEducation), phone: fmtTzPhoneDisp(schoolSettings.headPhone || schoolSettings.phone), isHead: true });
+  filteredStf.forEach(s => list.push({ name: s.name, edu: mapEduOfficialSw(s.educationLevel), phone: fmtTzPhoneDisp(s.phone) }));
+
+  const eduSum = {};
+  list.forEach(x => { eduSum[x.edu] = (eduSum[x.edu] || 0) + 1; });
+  const rowsHtml = list.map((x, i) => `<tr><td>${i + 1}</td><td style="text-align:left;"><b>${esc(x.name.toUpperCase())}</b>${x.isHead ? ' <small>(Mkuu)</small>' : ''}</td><td>${esc(x.edu)}</td><td>${esc(x.phone)}</td></tr>`).join("") +
+    `<tr><td>${list.length + 1}</td><td></td><td></td><td></td></tr><tr><td>${list.length + 2}</td><td></td><td></td><td></td></tr>`;
+
+  const bkJs = role === "mkuu" ? "renderWaalimuModule()" : "renderTodProMain()";
+  $("portalDynamicContent").innerHTML = `
+    <div class="subview-card">
+      <div class="subview-header"><h2 class="subview-title">📄 Ikama ya Mwaka ${yr}</h2><button class="subview-back-btn" onclick="${bkJs}">← Rudi</button></div>
+      <div class="filter-pills">
+        <button class="pill-btn ${ikamaFilter==='Both'?'active':''}" onclick="ikamaFilter='Both';renderIkamaView();">Wote (Teachers &amp; NS)</button>
+        <button class="pill-btn ${ikamaFilter==='STF'?'active':''}" onclick="ikamaFilter='STF';renderIkamaView();">Teachers Only</button>
+        <button class="pill-btn ${ikamaFilter==='NS'?'active':''}" onclick="ikamaFilter='NS';renderIkamaView();">Non-Teachers Only</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        <button class="pill-btn active" onclick="exportIkamaDoc('pdf')">📄 Download PDF (A4)</button>
+        <button class="pill-btn teal-active" onclick="exportIkamaDoc('word')">📝 Download Word</button>
+      </div>
+      <div style="text-align:center;font-size:.78rem;line-height:1.45;margin-bottom:8px;">
+        <b>JAMHURI YA MUUNGANO WA TANZANIA</b><br><b>OFISI YA WAZIRI MKUU TAWALA ZA MIKOA NA SERIKALI ZA MITAA</b><br>
+        ${schoolSettings.frontImage ? `<img src="${schoolSettings.frontImage}" style="width:48px;height:48px;border-radius:50%;object-fit:cover;margin:4px auto;display:block;" />` : ''}
+        <b>${esc(schoolSettings.name.toUpperCase())}</b><br><b>IKAMA YA MWAKA ${yr}</b>
+      </div>
+      <div class="table-scroll"><table class="data-table" border="1" style="text-align:center;"><thead><tr><th>S/N</th><th style="text-align:left;">JINA</th><th>ELIMU</th><th>SIMU</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>
+      <div class="tod-card" style="margin-top:10px;"><strong>Muhtasari wa Ngazi za Elimu</strong>${Object.entries(eduSum).map(([k,v])=>`<div class="tod-row"><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div>
+    </div>`;
+}
+
+function exportIkamaDoc(fmt) {
+  const yr = new Date().getFullYear(), incHead = ikamaFilter !== "NS";
+  const filteredStf = staffList.filter(s => (s.accountStatus || "Active") === "Active" && (ikamaFilter === "Both" || s.staffType === ikamaFilter));
+  const list = [];
+  if (incHead) list.push({ name: schoolSettings.headFullName || "MKUU WA SHULE", edu: mapEduOfficialSw(schoolSettings.headEducation), phone: fmtTzPhoneDisp(schoolSettings.headPhone || schoolSettings.phone) });
+  filteredStf.forEach(s => list.push({ name: s.name, edu: mapEduOfficialSw(s.educationLevel), phone: fmtTzPhoneDisp(s.phone) }));
+  const eduSum = {}; list.forEach(x => { eduSum[x.edu] = (eduSum[x.edu] || 0) + 1; });
+
+  if (fmt === "word") {
+    const rws = list.map((x, i) => `<tr><td>${i + 1}</td><td style="text-align:left;">${esc(x.name.toUpperCase())}</td><td>${esc(x.edu)}</td><td>${esc(x.phone)}</td></tr>`).join("") + `<tr><td>${list.length+1}</td><td></td><td></td><td></td></tr><tr><td>${list.length+2}</td><td></td><td></td><td></td></tr>`;
+    downloadWordDoc(`Ikama_${yr}.doc`, `<div style="text-align:center;"><b>JAMHURI YA MUUNGANO WA TANZANIA</b><br><b>OFISI YA WAZIRI MKUU TAWALA ZA MIKOA NA SERIKALI ZA MITAA</b><br><b>${esc(schoolSettings.name.toUpperCase())}</b><br><b>IKAMA YA MWAKA ${yr}</b></div><table><thead><tr><th>S/N</th><th>JINA</th><th>ELIMU</th><th>SIMU</th></tr></thead><tbody>${rws}</tbody></table><p><b>MUHTASARI:</b> ${Object.entries(eduSum).map(([k,v])=>`${k}: ${v}`).join(" | ")}<br><br><b>Saini ya Mkuu wa Shule:</b> _______________________</p>`);
+    return;
+  }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome kupakua PDF!"); return; }
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const L = 14, W = 182; let y = 14;
+  doc.setFontSize(10); doc.setFont(undefined, "bold");
+  doc.text("JAMHURI YA MUUNGANO WA TANZANIA", 105, y, { align: "center" }); y += 5;
+  doc.text("OFISI YA WAZIRI MKUU TAWALA ZA MIKOA NA SERIKALI ZA MITAA", 105, y, { align: "center" }); y += 5;
+  if (schoolSettings.frontImage && String(schoolSettings.frontImage).startsWith("data:image")) { try { doc.addImage(schoolSettings.frontImage, "JPEG", 97, y, 16, 16); y += 19; } catch {} }
+  doc.setFontSize(12); doc.text(String(schoolSettings.name).toUpperCase(), 105, y, { align: "center" }); y += 5;
+  doc.setFontSize(11); doc.text(`IKAMA YA MWAKA ${yr}`, 105, y, { align: "center" }); y += 6;
+
+  const cols = [14, 76, 52, 40];
+  doc.setFontSize(8.5); doc.setFillColor(226, 232, 240); doc.rect(L, y, W, 7, "F");
+  ["S/N", "JINA", "ELIMU", "SIMU"].forEach((h, i) => { const cx = L + cols.slice(0, i).reduce((a, b) => a + b, 0); doc.rect(cx, y, cols[i], 7); doc.text(h, cx + cols[i] / 2, y + 4.8, { align: "center" }); });
+  y += 7; doc.setFont(undefined, "normal");
+  const allRows = [...list, { name: "", edu: "", phone: "" }, { name: "", edu: "", phone: "" }, { name: "", edu: "", phone: "" }];
+  allRows.forEach((x, i) => {
+    if (y > 268) { doc.addPage(); y = 14; }
+    [String(i + 1), x.name.toUpperCase(), x.edu, x.phone].forEach((v, ci) => {
+      const cx = L + cols.slice(0, ci).reduce((a, b) => a + b, 0);
+      doc.rect(cx, y, cols[ci], 7); doc.text(v.slice(0, ci === 1 ? 36 : 24), ci === 1 ? cx + 2 : cx + cols[ci] / 2, y + 4.8, ci === 1 ? {} : { align: "center" });
+    });
+    y += 7;
+  });
+  y += 6; doc.setFont(undefined, "bold"); doc.setFontSize(8.5);
+  doc.text(`MUHTASARI: ${Object.entries(eduSum).map(([k, v]) => `${k}: ${v}`).join("  |  ")}`, L, y); y += 10;
+  doc.text("Saini ya Mkuu wa Shule: _____________________________   Tarehe: _______________", L, y);
+  saveJsPdfMobile(doc, `Ikama_${yr}.pdf`);
+}
+/* === UONGOZI WA SHULE (MGAWANYO WA IDARA NA WASAIDIZI) & HEAD OF DEPARTMENT === */
+const MG_IDARA_DEFAULT = [
+  { idara: "OFISI YA MKUU WA SHULE", hadhi: "MKUU WA SHULE", duty: "Kusimamia shughuli zote za shule, sera, nidhamu na mali za shule." },
+  { idara: "OFISI YA MAKAMU MKUU WA SHULE", hadhi: "MAKAMU MKUU WA SHULE", duty: "Kusaidia Mkuu wa Shule, kusimamia T.O.D, zamu na uendeshaji wa kila siku." },
+  { idara: "OFISI YA TAALUMA", hadhi: "MKUU WA IDARA, MSAIDIZI", duty: "Ratiba za masomo, mitihani, matokeo, na maendeleo ya kitaaluma." },
+  { idara: "MDHIBITI UBORA WA SHULE", hadhi: "MKUU WA IDARA", duty: "Kukagua ubora wa ufundishaji, maandalio ya masomo na madaftari." },
+  { idara: "AFISA MITIHANI", hadhi: "MKUU WA IDARA", duty: "Kuratibu mitihani ya ndani na ya taifa (FTNA/CSEE) na uchapishaji." },
+  { idara: "NIDHAMU", hadhi: "MKUU WA IDARA, MSAIDIZI", duty: "Kusimamia maadili, sheria za shule, na utulivu wa wanafunzi." },
+  { idara: "MHASIBU", hadhi: "MKUU WA IDARA", duty: "Kukusanya ada, kutoa risiti, kufuatilia madeni na ripoti za fedha." },
+  { idara: "AFYA", hadhi: "MKUU WA IDARA, MSAIDIZI", duty: "Huduma ya kwanza, usafi wa afya, na matibabu ya wanafunzi." },
+  { idara: "MAZINGIRA NA VIFAA", hadhi: "MKUU WA IDARA", duty: "Usafi wa mazingira ya shule, stoo, na utunzaji wa vifaa vya shule." }
+];
+
+function matchDeptLeadersFor(idaraName) {
+  const mapKey = {
+    "OFISI YA MAKAMU MKUU WA SHULE": ["makamu mkuu"],
+    "OFISI YA TAALUMA": ["taaluma"],
+    "MDHIBITI UBORA WA SHULE": ["quality assure", "mdhibiti ubora"],
+    "AFISA MITIHANI": ["examination", "afisa mitihani"],
+    "NIDHAMU": ["nidhamu"],
+    "MHASIBU": ["mhasibu", "accountant"],
+    "AFYA": ["afya"],
+    "MAZINGIRA NA VIFAA": ["mazingira", "stoo"]
+  }[idaraName] || [idaraName.toLowerCase()];
+
+  const explicit = deptLeaders.filter(d => mapKey.some(k => d.department_name.toLowerCase().includes(k)));
+  if (explicit.length) return explicit.sort((a, b) => (a.role_title.includes("Mkuu") || a.role_title.includes("Head") ? -1 : 1));
+  return staffList.filter(s => (s.accountStatus || "Active") === "Active" && mapKey.some(k => (s.position || "").toLowerCase().includes(k)))
+    .map((s, idx) => ({ teacher_name: s.name, role_title: idx === 0 ? "Mkuu wa Idara" : "Msaidizi" }));
+}
+
+function renderUongoziView() {
+  const yr = new Date().getFullYear();
+  const rows = MG_IDARA_DEFAULT.map((d, i) => {
+    let namesHtml = "";
+    if (i === 0) namesHtml = `1. ${esc((schoolSettings.headFullName || "MKUU WA SHULE").toUpperCase())}`;
+    else {
+      const lds = matchDeptLeadersFor(d.idara);
+      namesHtml = lds.length ? lds.map((l, li) => `${li + 1}. ${esc(l.teacher_name.toUpperCase())} <small>(${esc(l.role_title)})</small>`).join("<br>") : "<i>- Hajapangiwa -</i>";
+    }
+    return `<tr><td>${i + 1}</td><td style="text-align:left;"><b>${esc(d.idara)}</b></td><td style="text-align:left;">${namesHtml}</td><td>${esc(d.hadhi)}</td></tr>`;
+  }).join("");
+
+  const bkJs = role === "mkuu" ? "renderWaalimuModule()" : "renderTodProMain()";
+  $("portalDynamicContent").innerHTML = `
+    <div class="subview-card">
+      <div class="subview-header"><h2 class="subview-title">🏛️ Uongozi wa Shule (${yr})</h2><button class="subview-back-btn" onclick="${bkJs}">← Rudi</button></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+        <button class="pill-btn active" onclick="exportUongoziDoc('pdf')">📄 Download PDF (A4)</button>
+        <button class="pill-btn teal-active" onclick="exportUongoziDoc('word')">📝 Download Word</button>
+        <button class="pill-btn" onclick="openMkuuModule('departments')">⚙️ Pangia Wakuu wa Idara</button>
+      </div>
+      <div style="text-align:center;font-size:.8rem;margin-bottom:8px;">
+        <b>${esc(schoolSettings.name.toUpperCase())}</b><br>
+        ${schoolSettings.frontImage ? `<img src="${schoolSettings.frontImage}" style="width:46px;height:46px;border-radius:50%;object-fit:cover;margin:4px auto;display:block;" />` : ''}
+        <b>MGAWANYO WA IDARA NA WASAIDIZI WAKE ${yr}</b>
+      </div>
+      <div class="table-scroll"><table class="data-table" border="1"><thead><tr><th>S/N</th><th>IDARA</th><th>MSIMAMIZI WA IDARA</th><th>HADHI</th></tr></thead><tbody>${rows}</tbody></table></div>
+    </div>`;
+}
+
+function exportUongoziDoc(fmt) {
+  const yr = new Date().getFullYear();
+  const buildRow = (d, i) => {
+    const lds = i === 0 ? [{ teacher_name: schoolSettings.headFullName || "MKUU WA SHULE", role_title: "MKUU WA SHULE" }] : matchDeptLeadersFor(d.idara);
+    const nm = lds.length ? lds.map((l, li) => `${li + 1}. ${l.teacher_name.toUpperCase()}`).join("\n") : "-";
+    const hd = lds.length ? lds.map(l => l.role_title.toUpperCase()).join(" / ") : d.hadhi;
+    return { sn: i + 1, idara: d.idara, nm, hd, duty: d.duty };
+  };
+  const dataRows = MG_IDARA_DEFAULT.map(buildRow);
+
+  if (fmt === "word") {
+    const r1 = dataRows.map(r => `<tr><td>${r.sn}</td><td style="text-align:left;"><b>${esc(r.idara)}</b></td><td style="text-align:left;">${esc(r.nm).replace(/\n/g,"<br>")}</td><td>${esc(r.hd)}</td></tr>`).join("");
+    const r2 = dataRows.map(r => `<tr><td>${r.sn}</td><td style="text-align:left;"><b>${esc(r.idara)}</b></td><td style="text-align:left;">${esc(r.duty)}</td></tr>`).join("");
+    downloadWordDoc(`Mgawanyo_Idara_${yr}.doc`, `<div style="text-align:center;"><h3>${esc(schoolSettings.name.toUpperCase())}<br>MGAWANYO WA IDARA NA WASAIDIZI WAKE ${yr}</h3></div><table><thead><tr><th>S/N</th><th>IDARA</th><th>MSIMAMIZI WA IDARA</th><th>HADHI</th></tr></thead><tbody>${r1}</tbody></table><br clear="all" style="page-break-before:always;" /><h4>MUHTASARI WA MAJUKUMU MAKUU YA KILA IDARA</h4><table><thead><tr><th>S/N</th><th>IDARA</th><th>MAJUKUMU MAKUU</th></tr></thead><tbody>${r2}</tbody></table><p><br><b>Saini ya Mkuu wa Shule:</b> _______________________ &nbsp; <b>Tarehe:</b> _____________</p>`);
+    return;
+  }
+  if (!(window.jspdf && window.jspdf.jsPDF)) { alert("Fungua kwenye Chrome kupakua PDF!"); return; }
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const L = 12, W = 186; let y = 14;
+  doc.setFontSize(13); doc.setFont(undefined, "bold"); doc.text(String(schoolSettings.name).toUpperCase(), 105, y, { align: "center" }); y += 5;
+  if (schoolSettings.frontImage && String(schoolSettings.frontImage).startsWith("data:image")) { try { doc.addImage(schoolSettings.frontImage, "JPEG", 97, y, 16, 16); y += 19; } catch {} }
+  doc.setFontSize(11); doc.text(`MGAWANYO WA IDARA NA WASAIDIZI WAKE ${yr}`, 105, y, { align: "center" }); y += 6;
+  const cols = [10, 56, 72, 48];
+  doc.setFontSize(8); doc.setFillColor(226, 232, 240); doc.rect(L, y, W, 7, "F");
+  ["S/N", "IDARA", "MSIMAMIZI WA IDARA", "HADHI"].forEach((h, i) => { const cx = L + cols.slice(0, i).reduce((a, b) => a + b, 0); doc.rect(cx, y, cols[i], 7); doc.text(h, cx + cols[i] / 2, y + 4.8, { align: "center" }); });
+  y += 7; doc.setFont(undefined, "normal"); doc.setFontSize(7.5);
+  dataRows.forEach(r => {
+    const nmLns = doc.splitTextToSize(r.nm, cols[2] - 3), hdLns = doc.splitTextToSize(r.hd, cols[3] - 3), idLns = doc.splitTextToSize(r.idara, cols[1] - 3);
+    const rh = Math.max(8, Math.max(nmLns.length, hdLns.length, idLns.length) * 4.5 + 3);
+    if (y + rh > 276) { doc.addPage(); y = 14; }
+    [String(r.sn), idLns, nmLns, hdLns].forEach((v, ci) => {
+      const cx = L + cols.slice(0, ci).reduce((a, b) => a + b, 0);
+      doc.rect(cx, y, cols[ci], rh); doc.text(v, ci === 0 ? cx + 5 : cx + 2, y + 4.5, ci === 0 ? { align: "center" } : {});
+    });
+    y += rh;
+  });
+  doc.addPage(); y = 16;
+  doc.setFontSize(11); doc.setFont(undefined, "bold"); doc.text("MUHTASARI WA MAJUKUMU MAKUU YA KILA IDARA", 105, y, { align: "center" }); y += 8;
+  doc.setFontSize(8); doc.setFont(undefined, "normal");
+  dataRows.forEach(r => {
+    const dl = doc.splitTextToSize(`${r.sn}. ${r.idara}: ${r.duty}`, W);
+    doc.text(dl, L, y); y += dl.length * 4.5 + 3;
+  });
+  y += 8; doc.setFont(undefined, "bold");
+  doc.text("Saini ya Mkuu wa Shule: _____________________________   Tarehe ya Idhini: _______________", L, y);
+  saveJsPdfMobile(doc, `Mgawanyo_Idara_${yr}.pdf`);
+}
+
+/* Idara Zote: Teua Head of Department (Mkuu wa Idara) / Msaidizi & Ondoa */
+const _origDeptsV6 = renderMkuuDepartments;
+renderMkuuDepartments = function (toast) {
+  _origDeptsV6(toast);
+  const card = $("portalDynamicContent")?.querySelector(".subview-card"); if (!card) return;
+  const teachers = staffList.filter(s => (s.accountStatus || "Active") === "Active");
+  const curLeaders = deptLeaders.filter(d => d.department_name === mkuuDeptFilter);
+  const roleLbl1 = lang === "en" ? "Head of Department" : "Mkuu wa Idara";
+  const roleLbl2 = lang === "en" ? "Assistant" : "Msaidizi";
+  const opts = teachers.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${esc(t.id)})</option>`).join("");
+
+  const boxHtml = `
+    <div class="tod-card" style="border-left:4px solid var(--p);margin-top:8px;">
+      <strong style="color:var(--p);display:block;margin-bottom:6px;">👑 Teua ${roleLbl1} / ${roleLbl2} (${esc(mkuuDeptFilter)})</strong>
+      <form onsubmit="appointDeptLeader(event)">
+        <div class="two-col-row">
+          <select id="dlStf" class="form-select" style="margin:0;">${opts}</select>
+          <select id="dlRole" class="form-select" style="margin:0;"><option value="${roleLbl1}">${roleLbl1}</option><option value="${roleLbl2}">${roleLbl2}</option></select>
+        </div>
+        <button class="btn-action" style="background:var(--a);">✅ Teua Kwenye Idara</button>
+      </form>
+      <div style="margin-top:8px;">
+        ${curLeaders.map(l => `<div class="list-item-row"><span><b>${esc(l.teacher_name)}</b> — <small style="color:var(--a);">${esc(l.role_title)}</small></span><button class="mini-del-btn" onclick="removeDeptLeader(${l.id})">Ondoa</button></div>`).join("") || `<small style="color:var(--m);">Hakuna kiongozi aliyechaguliwa moja kwa moja hapa bado.</small>`}
+      </div>
+    </div>`;
+  card.querySelector(".info-box-item")?.insertAdjacentHTML("afterend", boxHtml);
+};
+
+async function appointDeptLeader(e) {
+  e.preventDefault();
+  const sid = $("dlStf").value, rt = $("dlRole").value, stf = staffList.find(s => s.id === sid); if (!stf) return;
+  if (db) await db.from("department_leaders").upsert([{ department_name: mkuuDeptFilter, staff_id: sid, teacher_name: stf.name, role_title: rt }], { onConflict: "department_name,staff_id" });
+  await syncDeptLeaders(); renderMkuuDepartments(`${stf.name} ameteuliwa kuwa ${rt}!`);
+}
+async function removeDeptLeader(id) {
+  if (db) await db.from("department_leaders").delete().eq("id", id);
+  await syncDeptLeaders(); renderMkuuDepartments("Ameondolewa kwenye idara!");
+}
